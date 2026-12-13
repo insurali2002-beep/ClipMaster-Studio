@@ -1,126 +1,950 @@
-import os, uuid, json, shutil, subprocess, zipfile, threading
+"""
+ClipMaster Studio — FastAPI + FFmpeg + yt-dlp backend (v3.0)
+
+What it does
+------------
+- Paste a YouTube link of YOUR OWN video (confirmation checkbox required)
+  -> server-side download with yt-dlp (max 1080p) in the background with
+  progress, then split into parts of at most 10 minutes.
+- Or upload a video file directly (MP4/MOV/MKV/WebM, streamed to disk).
+- Every part keeps the original title verbatim + "Part 01, Part 02, ...".
+- Horizontal 16:9 and/or Vertical 9:16 export. No upscaling: a 720p
+  source stays 720p-class; vertical output is capped the same way.
+- Horizontal/vertical flip, brightness, contrast, saturation and
+  6 filters (Original, Warm, Cool, Vivid, Black & White, Vintage).
+- Background render workers: at most 2 FFmpeg processes at once,
+  idempotent render start (the same part never renders twice),
+  progress polling, page reload resumes showing progress, stuck/failed
+  renders can be retried with the "আবার render করুন" button.
+- Stream-copy fast path when no effect requires re-encoding.
+- Finished parts are kept 7 days; cleanup NEVER deletes a finished
+  part early (it only removes whole jobs older than the retention
+  period). The source file is deleted after all parts are done.
+- Durable job store on disk (data/jobs/<id>.json) so status survives
+  a server restart. Filename sanitisation + path-traversal protection.
+- Honest Bengali error messages (private / age-restricted / bot-check /
+  too-large YouTube failures, missing part files, render failures).
+
+NOT included: Facebook "Share" upload. That needs a Meta developer app
++ App Review on your own hosting; it is not faked here.
+"""
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
 from pathlib import Path
-from typing import Optional
-from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPException
-from fastapi.responses import FileResponse
+from urllib.parse import parse_qs, urlparse
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / 'data'
-UPLOADS = DATA / 'uploads'
-OUTPUTS = DATA / 'outputs'
-for p in (UPLOADS, OUTPUTS): p.mkdir(parents=True, exist_ok=True)
-app = FastAPI(title='ClipMaster Studio API', version='1.0.0')
-app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
-jobs = {}
-lock = threading.Lock()
+DATA = Path(os.environ.get("CLIPMASTER_DATA_DIR", ROOT / "data"))
+UPLOADS = DATA / "uploads"
+OUTPUTS = DATA / "outputs"
+JOBSTORE = DATA / "jobs"
+for _p in (UPLOADS, OUTPUTS, JOBSTORE):
+    _p.mkdir(parents=True, exist_ok=True)
 
-@app.get('/')
-def home():
-    return FileResponse(ROOT / 'static' / 'index.html')
+MAX_UPLOAD_MB = int(os.environ.get("CLIPMASTER_MAX_UPLOAD_MB", "4096"))
+MAX_DOWNLOAD_MB = int(os.environ.get("CLIPMASTER_MAX_DOWNLOAD_MB", "4096"))
+RETENTION_DAYS = float(os.environ.get("CLIPMASTER_RETENTION_DAYS", "7"))
+RENDER_TIMEOUT_SEC = int(os.environ.get("CLIPMASTER_RENDER_TIMEOUT_SEC", str(15 * 60)))
+MAX_PARALLEL_RENDERS = max(1, int(os.environ.get("CLIPMASTER_MAX_PARALLEL_RENDERS", "2")))
+USE_NVENC_ENV = os.environ.get("CLIPMASTER_ENCODER", "auto").lower()
+ALLOWED_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
+ALLOWED_FILTERS = {"none", "warm", "cool", "vivid", "mono", "vintage"}
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com",
+                 "music.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
+
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s %(levelname)s clipmaster: %(message)s")
+log = logging.getLogger("clipmaster")
+
+app = FastAPI(title="ClipMaster Studio API", version="3.0.0")
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+_lock = threading.RLock()
+_jobs: dict = {}
+_active_renders: set = set()          # (job_id, part_id) currently rendering
+_render_pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_RENDERS,
+                                  thread_name_prefix="render")
+_download_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="download")
 
 
-def run(cmd):
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+@app.middleware("http")
+async def security_headers(request, call_next):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+# ---------------------------------------------------------------- helpers
+def sanitize_title(raw: str, fallback: str = "video") -> str:
+    """Filesystem-safe version of a title. Keeps Bengali/other letters and
+    spaces; only removes characters that are illegal in file names."""
+    name = Path(str(raw or "")).name
+    name = re.sub(r"[\x00-\x1f\x7f/\\:*?\"<>|]", " ", name)
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    if name.lower() in ("mp4", "mov", "mkv", "webm"):
+        name = ""
+    if name.lower().endswith(tuple(ALLOWED_EXTS)):
+        name = name.rsplit(".", 1)[0].strip(" .")
+    return (name[:120].strip() or fallback)
+
+
+def split_count(duration: float, chunk_seconds: float) -> int:
+    if duration <= 0 or chunk_seconds <= 0:
+        return 0
+    return int(math.ceil(duration / chunk_seconds))
+
+
+def even(n: float) -> int:
+    n = int(round(n))
+    return max(2, n - (n % 2))
+
+
+def probe(path: Path) -> dict:
+    proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "format=duration,size:format_tags=title:"
+         "stream=width,height,codec_type,codec_name,avg_frame_rate,r_frame_rate",
+         "-of", "json", str(path)],
+        capture_output=True, text=True, timeout=120)
     if proc.returncode:
-        raise RuntimeError(proc.stderr[-2500:] or 'FFmpeg processing failed')
-    return proc.stdout
-
-
-def probe(path):
-    raw = run(['ffprobe','-v','error','-show_entries','format=duration:format_tags=title:stream=width,height,codec_type','-of','json',str(path)])
-    data = json.loads(raw)
-    duration = float(data.get('format',{}).get('duration',0))
-    streams = data.get('streams',[])
-    video = next((s for s in streams if s.get('codec_type') == 'video'), {})
-    title = data.get('format',{}).get('tags',{}).get('title') or Path(path).stem
-    return {'duration':duration,'width':video.get('width'),'height':video.get('height'),'title':title}
-
-
-def process_job(job_id, source, title, minutes, formats, hflip, vflip, brightness, contrast, saturation, filter_name):
+        raise RuntimeError("ভিডিও ফাইলটি পড়া যাচ্ছে না। ফাইলটি ঠিক আছে কিনা দেখুন।")
+    data = json.loads(proc.stdout)
+    fmt = data.get("format", {})
+    duration = float(fmt.get("duration") or 0)
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), {})
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    fps = None
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        try:
+            val = float(Fraction(video.get(key) or "0/1"))
+            if val > 0:
+                fps = round(val, 2)
+                break
+        except Exception:
+            pass
     try:
-        info = probe(source)
-        duration = info['duration']
-        if duration <= 0: raise RuntimeError('Could not read video duration.')
-        chunk = max(1, int(minutes) * 60)
-        count = (int(duration) + chunk - 1) // chunk
+        size = int(fmt.get("size") or 0)
+    except Exception:
+        size = 0
+    if not size and Path(path).exists():
+        size = Path(path).stat().st_size
+    title = (fmt.get("tags") or {}).get("title") or Path(path).stem
+    return {"duration": round(duration, 3), "width": video.get("width"),
+            "height": video.get("height"), "fps": fps,
+            "codec": video.get("codec_name"),
+            "audio_codec": audio.get("codec_name"),
+            "size_bytes": size, "title": title,
+            "has_audio": bool(audio)}
+
+
+def detect_nvenc() -> bool:
+    """NVENC counts as available only if a real 1-frame test encode
+    succeeds. (ffmpeg can LIST h264_nvenc on machines with no NVIDIA
+    GPU at all — trusting the list alone breaks every job there.)"""
+    if USE_NVENC_ENV == "cpu":
+        return False
+    try:
+        listed = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
+                                capture_output=True, text=True, timeout=15).stdout
+        if "h264_nvenc" not in listed:
+            return False
+        test = subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=black:s=64x64:d=0.1",
+             "-c:v", "h264_nvenc", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=30)
+        return test.returncode == 0
+    except Exception:
+        return False
+
+
+NVENC_AVAILABLE = detect_nvenc()
+log.info("encoder: %s", "h264_nvenc" if (NVENC_AVAILABLE and USE_NVENC_ENV != "cpu")
+         else "libx264 (CPU)")
+
+
+def encoder_args():
+    if NVENC_AVAILABLE and USE_NVENC_ENV in ("auto", "nvenc"):
+        return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"]
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22"]
+
+
+FILTER_MAP = {"none": "", "warm": "colorbalance=rs=0.08:gs=0.02:bs=-0.05",
+              "cool": "colorbalance=rs=-0.04:gs=0.01:bs=0.08",
+              "vivid": "eq=saturation=1.35:contrast=1.08",
+              "mono": "hue=s=0", "vintage": "curves=vintage"}
+
+
+def canvas_size(fmt: str, src_w: int, src_h: int):
+    """Output canvas without upscaling.
+    Horizontal: 16:9 canvas whose height never exceeds the source
+    height (capped at 1080) — a 1280x720 source gives 1280x720.
+    Vertical: 9:16 canvas whose height never exceeds the source
+    height (capped at 1920) — a 1280x720 source gives 404x720."""
+    src_w = int(src_w or 1280)
+    src_h = int(src_h or 720)
+    if fmt == "horizontal":
+        h = even(min(1080, src_h))
+        w = even(h * 16 / 9)
+        if w > 1920:
+            w = 1920
+            h = even(w * 9 / 16)
+        return w, h
+    h = even(min(1920, src_h))
+    w = even(h * 9 / 16)
+    return w, h
+
+
+def build_vf(fmt, src_w, src_h, hflip, vflip,
+             brightness, contrast, saturation, filter_name) -> str:
+    chain = []
+    if hflip:
+        chain.append("hflip")
+    if vflip:
+        chain.append("vflip")
+    chain.append(f"eq=brightness={brightness}:contrast={contrast}:saturation={saturation}")
+    extra = FILTER_MAP.get(filter_name, "")
+    if extra:
+        chain.append(extra)
+    w, h = canvas_size(fmt, src_w, src_h)
+    if fmt == "horizontal":
+        # Fit inside the canvas (never upscale), pad to exact 16:9.
+        chain += [f"scale={w}:{h}:force_original_aspect_ratio=decrease",
+                  f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2", "setsar=1"]
+    else:
+        # Fill the 9:16 canvas, center-crop (disclosed in the UI).
+        chain += [f"scale={w}:{h}:force_original_aspect_ratio=increase",
+                  f"crop={w}:{h}", "setsar=1"]
+    return ",".join(chain)
+
+
+def needs_reencode(settings: dict, fmt: str, info: dict) -> bool:
+    if (settings["hflip"] or settings["vflip"]
+            or abs(settings["brightness"]) > 1e-9
+            or abs(settings["contrast"] - 1) > 1e-9
+            or abs(settings["saturation"] - 1) > 1e-9
+            or settings["filter"] != "none"):
+        return True
+    w, h = info.get("width") or 0, info.get("height") or 0
+    if not w or not h:
+        return True
+    ar = w / h
+    target = 16 / 9 if fmt == "horizontal" else 9 / 16
+    if abs(ar - target) / target > 0.02:
+        return True
+    if info.get("codec") != "h264":
+        return True
+    if info.get("has_audio") and info.get("audio_codec") != "aac":
+        return True
+    return False
+
+
+def validate_settings(minutes, brightness, contrast, saturation,
+                      filter_name, formats) -> dict:
+    try:
+        minutes = float(minutes)
+    except Exception:
+        raise HTTPException(400, "ক্লিপের দৈর্ঘ্য সংখ্যা হতে হবে।")
+    if not (0.1 <= minutes <= 10):
+        raise HTTPException(400, "প্রতিটি পার্ট সর্বোচ্চ ১০ মিনিট হতে পারে "
+                                 "(০.১ থেকে ১০ মিনিটের মধ্যে দিন)।")
+    out = {"minutes": minutes}
+    for label, val, lo, hi, key in (
+            ("Brightness", brightness, -1.0, 1.0, "brightness"),
+            ("Contrast", contrast, 0.5, 2.0, "contrast"),
+            ("Saturation", saturation, 0.0, 2.0, "saturation")):
+        try:
+            v = float(val)
+        except Exception:
+            raise HTTPException(400, f"{label} সংখ্যা হতে হবে।")
+        if not (lo <= v <= hi):
+            raise HTTPException(400, f"{label} {lo} থেকে {hi}-এর মধ্যে হতে হবে।")
+        out[key] = v
+    if filter_name not in ALLOWED_FILTERS:
+        raise HTTPException(400, "অজানা ফিল্টার।")
+    if formats not in ("both", "horizontal", "vertical"):
+        raise HTTPException(400, "ভুল আউটপুট ফরম্যাট।")
+    out["filter"] = filter_name
+    out["formats"] = (["horizontal", "vertical"] if formats == "both"
+                      else [formats])
+    return out
+
+
+# ---------------------------------------------------------------- job store
+def save_job(job_id: str):
+    with _lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            return
+        job["updated_at"] = time.time()
+        tmp = JOBSTORE / f"{job_id}.json.tmp"
+        tmp.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(JOBSTORE / f"{job_id}.json")
+
+
+def load_job(job_id: str):
+    with _lock:
+        if job_id in _jobs:
+            return _jobs[job_id]
+    p = JOBSTORE / f"{job_id}.json"
+    if p.exists():
+        try:
+            job = json.loads(p.read_text(encoding="utf-8"))
+            with _lock:
+                _jobs[job_id] = job
+            return job
+        except Exception:
+            return None
+    return None
+
+
+def update_job(job_id: str, **fields):
+    with _lock:
+        if job_id in _jobs:
+            _jobs[job_id].update(fields)
+    save_job(job_id)
+
+
+def part_path(job_id: str, part: dict) -> Path:
+    return OUTPUTS / job_id / Path(part["file"]).name
+
+
+def reconcile(job: dict):
+    """Fix up part states against reality on disk:
+    - a 'rendering' part whose file is actually complete -> done
+    - a 'rendering' part with no live worker (e.g. after a restart)
+      and no complete file -> failed, so the retry button appears
+    - a 'done' part whose file vanished -> missing, with a Bengali
+      reason on the card instead of a dead Download button."""
+    job_id = job["job_id"]
+    changed = False
+    for part in job.get("parts", []):
+        path = part_path(job_id, part)
+        if part["status"] == "rendering":
+            complete = False
+            if path.exists() and path.stat().st_size > 0:
+                try:
+                    info = probe(path)
+                    complete = abs(info["duration"] - part["duration"]) <= 2.0
+                    if complete:
+                        part["size_bytes"] = path.stat().st_size
+                        part["real_duration"] = info["duration"]
+                except Exception:
+                    complete = False
+            if complete:
+                part.update(status="done", progress=100, error=None)
+                changed = True
+            elif (job_id, part["id"]) not in _active_renders:
+                part.update(status="failed", progress=0,
+                            error="রেন্ডার মাঝপথে বন্ধ হয়ে গেছে। "
+                                  "“আবার render করুন” চাপ দিন।")
+                changed = True
+        elif part["status"] == "done":
+            if not path.exists() or path.stat().st_size == 0:
+                part.update(status="missing",
+                            error="এই পার্টের ফাইলটি সার্ভারে আর নেই "
+                                  "(মেয়াদ শেষ বা সার্ভার রিস্টার্ট)। "
+                                  "ভিডিওটি আবার দিয়ে নতুন করে বানান।")
+                changed = True
+    if job.get("parts"):
+        statuses = [p["status"] for p in job["parts"]]
+        if all(s == "done" for s in statuses):
+            if job.get("status") != "done":
+                job.update(status="done", progress=100, stage="সম্পন্ন")
+                changed = True
+        elif job.get("status") == "done" and any(
+                s in ("failed", "missing", "pending", "rendering")
+                for s in statuses):
+            job.update(status="processing", stage="কিছু পার্ট বাকি আছে")
+            changed = True
+    if changed:
+        save_job(job_id)
+    return job
+
+
+def public_job(job: dict) -> dict:
+    reconcile(job)
+    out = {k: v for k, v in job.items() if k != "source_path"}
+    return out
+
+
+def cleanup_old_jobs():
+    """Retention: remove WHOLE jobs older than RETENTION_DAYS.
+    A finished part of a younger job is never deleted early."""
+    if RETENTION_DAYS <= 0:
+        return
+    cutoff = time.time() - RETENTION_DAYS * 86400
+    removed = 0
+    for p in JOBSTORE.glob("*.json"):
+        try:
+            job = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if float(job.get("created_at") or 0) >= cutoff:
+            continue
+        job_id = job.get("job_id") or p.stem
+        shutil.rmtree(OUTPUTS / job_id, ignore_errors=True)
+        (OUTPUTS / f"{job_id}.zip").unlink(missing_ok=True)
+        src = job.get("source_path")
+        if src:
+            Path(src).unlink(missing_ok=True)
+        p.unlink(missing_ok=True)
+        with _lock:
+            _jobs.pop(job_id, None)
+        removed += 1
+    if removed:
+        log.info("retention cleanup removed %d whole old jobs", removed)
+
+
+def _cleanup_loop():
+    while True:
+        time.sleep(3600)
+        try:
+            cleanup_old_jobs()
+        except Exception:
+            log.exception("cleanup failed")
+
+
+# ---------------------------------------------------------------- rendering
+def plan_parts(job: dict, info: dict):
+    settings = job["settings"]
+    duration = info["duration"]
+    chunk = max(1.0, settings["minutes"] * 60.0)
+    count = split_count(duration, chunk)
+    base = sanitize_title(job["title"])
+    parts = []
+    for idx in range(count):
+        start = idx * chunk
+        length = min(chunk, duration - start)
+        for fmt in settings["formats"]:
+            suffix = "16x9" if fmt == "horizontal" else "9x16"
+            name = f"{base} Part {idx + 1:02d} {suffix}.mp4"
+            parts.append({
+                "id": f"p{idx + 1:02d}-{suffix}",
+                "part": idx + 1, "format": fmt,
+                "label": "16:9 Horizontal" if fmt == "horizontal"
+                         else "9:16 Vertical",
+                "start": round(start, 3), "duration": round(length, 3),
+                "name": name, "file": name,
+                "status": "pending", "progress": 0,
+                "size_bytes": None, "real_duration": None,
+                "error": None, "attempts": 0,
+            })
+    job["parts"] = parts
+    job["total_parts"] = count
+
+
+def start_renders(job_id: str):
+    """Idempotent: parts already rendering/done are never re-queued."""
+    job = load_job(job_id)
+    if job is None:
+        return
+    reconcile(job)
+    for part in job.get("parts", []):
+        if part["status"] in ("pending", "failed"):
+            with _lock:
+                key = (job_id, part["id"])
+                if key in _active_renders:
+                    continue
+                _active_renders.add(key)
+                part["status"] = "rendering"
+                part["progress"] = 0
+                part["error"] = None
+                part["attempts"] = int(part.get("attempts") or 0) + 1
+            save_job(job_id)
+            _render_pool.submit(_render_part, job_id, part["id"])
+
+
+def _render_part(job_id: str, part_id: str):
+    try:
+        job = load_job(job_id)
+        part = next(p for p in job["parts"] if p["id"] == part_id)
+        settings = job["settings"]
+        info = job["source_info"]
+        source = Path(job["source_path"])
+        if not source.exists():
+            raise RuntimeError("সোর্স ভিডিও ফাইলটি সার্ভারে আর নেই। "
+                               "ভিডিওটি আবার দিন।")
         outdir = OUTPUTS / job_id
         outdir.mkdir(parents=True, exist_ok=True)
-        outputs = []
-        base = Path(title).stem or 'video'
-        filter_map = {
-            'none':'', 'warm':'colorbalance=rs=0.08:gs=0.02:bs=-0.05',
-            'cool':'colorbalance=rs=-0.04:gs=0.01:bs=0.08',
-            'vivid':'eq=saturation=1.35:contrast=1.08',
-            'mono':'hue=s=0', 'vintage':'curves=vintage'
-        }
-        for idx in range(int(count)):
-            start = idx * chunk
-            length = min(chunk, duration - start)
-            common = []
-            if hflip: common.append('hflip')
-            if vflip: common.append('vflip')
-            common.append(f'eq=brightness={float(brightness)}:contrast={float(contrast)}:saturation={float(saturation)}')
-            if filter_map.get(filter_name): common.append(filter_map[filter_name])
-            for fmt in formats:
-                if fmt == 'horizontal':
-                    vf = ','.join(common + ['scale=1920:1080:force_original_aspect_ratio=decrease','pad=1920:1080:(ow-iw)/2:(oh-ih)/2'])
-                    suffix = '16x9'
-                else:
-                    vf = ','.join(common + ['scale=1080:1920:force_original_aspect_ratio=increase','crop=1080:1920'])
-                    suffix = '9x16'
-                name = f'{base}_Part_{idx+1:02d}_{suffix}.mp4'
-                target = outdir / name
-                cmd = ['ffmpeg','-y','-ss',str(start),'-i',str(source),'-t',str(length),'-vf',vf,'-c:v','libx264','-preset','veryfast','-crf','22','-c:a','aac','-b:a','160k','-movflags','+faststart',str(target)]
-                run(cmd)
-                outputs.append({'name':name,'url':f'/download/{job_id}/{name}'})
-            with lock:
-                jobs[job_id]['progress'] = round((idx+1)/count*100)
-                jobs[job_id]['completed_parts'] = idx+1
-        zip_path = OUTPUTS / f'{job_id}.zip'
-        with zipfile.ZipFile(zip_path,'w',zipfile.ZIP_DEFLATED) as z:
-            for item in outputs: z.write(outdir / item['name'], item['name'])
-        with lock:
-            jobs[job_id].update({'status':'done','progress':100,'outputs':outputs,'zip_url':f'/download-zip/{job_id}'})
+        target = part_path(job_id, part)
+        tmp = target.with_suffix(".part.mp4")
+        start, length = part["start"], part["duration"]
+
+        if needs_reencode(settings, part["format"], info):
+            vf = build_vf(part["format"], info.get("width"), info.get("height"),
+                          settings["hflip"], settings["vflip"],
+                          settings["brightness"], settings["contrast"],
+                          settings["saturation"], settings["filter"])
+            cmd = ["ffmpeg", "-y", "-ss", str(start), "-i", str(source),
+                   "-t", str(length), "-vf", vf, *encoder_args(),
+                   "-c:a", "aac", "-b:a", "160k",
+                   "-movflags", "+faststart",
+                   "-progress", "pipe:1", "-nostats", str(tmp)]
+        else:
+            # Stream-copy fast path: no effects, matching aspect/codec.
+            cmd = ["ffmpeg", "-y", "-ss", str(start), "-i", str(source),
+                   "-t", str(length), "-c", "copy",
+                   "-avoid_negative_ts", "make_zero",
+                   "-movflags", "+faststart",
+                   "-progress", "pipe:1", "-nostats", str(tmp)]
+
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + RENDER_TIMEOUT_SEC
+        last_save = 0.0
+        timed_out = False
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if time.time() > deadline:
+                timed_out = True
+                proc.kill()
+                break
+            m = re.match(r"out_time_ms=(\d+)", line.strip())
+            if m and length > 0:
+                pct = min(99, int(int(m.group(1)) / 1e6 / length * 100))
+                if pct != part["progress"] and time.time() - last_save > 1:
+                    part["progress"] = pct
+                    _update_overall_progress(job)
+                    save_job(job_id)
+                    last_save = time.time()
+        proc.wait(timeout=60)
+        if timed_out:
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"রেন্ডার {RENDER_TIMEOUT_SEC // 60} মিনিটের বেশি সময় নিচ্ছিল, "
+                "তাই বন্ধ করা হয়েছে। “আবার render করুন” চাপ দিন।")
+        if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            tail = ""
+            try:
+                tail = (proc.stderr.read() or "").strip().splitlines()[-1:]
+                tail = tail[0] if tail else ""
+            except Exception:
+                pass
+            log.error("render failed job %s part %s: %s", job_id, part_id, tail)
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError("রেন্ডার ব্যর্থ হয়েছে। “আবার render করুন” চাপ দিন।")
+        tmp.replace(target)
+        real = probe(target)
+        part.update(status="done", progress=100, error=None,
+                    size_bytes=target.stat().st_size,
+                    real_duration=real["duration"])
+        log.info("job %s part %s done (%d bytes)", job_id, part_id,
+                 part["size_bytes"])
     except Exception as e:
-        with lock: jobs[job_id].update({'status':'error','error':str(e)})
+        log.exception("render error job %s part %s", job_id, part_id)
+        try:
+            job = load_job(job_id)
+            part = next(p for p in job["parts"] if p["id"] == part_id)
+            part.update(status="failed", progress=0, error=str(e)[:300])
+        except Exception:
+            pass
+    finally:
+        with _lock:
+            _active_renders.discard((job_id, part_id))
+        job = load_job(job_id)
+        if job is not None:
+            _update_overall_progress(job)
+            reconcile(job)
+            save_job(job_id)
+            _maybe_delete_source(job)
 
-@app.post('/api/probe')
-async def probe_upload(file: UploadFile = File(...)):
-    suffix = Path(file.filename or 'video.mp4').suffix or '.mp4'
-    temp = UPLOADS / f'probe_{uuid.uuid4().hex}{suffix}'
-    with temp.open('wb') as f: shutil.copyfileobj(file.file, f)
-    try: return probe(temp)
-    except Exception as e: raise HTTPException(400, str(e))
-    finally: temp.unlink(missing_ok=True)
 
-@app.post('/api/jobs')
-async def create_job(background_tasks: BackgroundTasks, file: UploadFile = File(...), minutes: int = Form(10), formats: str = Form('both'), hflip: bool = Form(False), vflip: bool = Form(False), brightness: float = Form(0), contrast: float = Form(1), saturation: float = Form(1), filter_name: str = Form('none')):
-    if minutes < 1 or minutes > 120: raise HTTPException(400,'Clip length must be 1–120 minutes.')
-    if formats not in ('both','horizontal','vertical'): raise HTTPException(400,'Invalid output format.')
-    suffix = Path(file.filename or 'video.mp4').suffix or '.mp4'
+def _update_overall_progress(job: dict):
+    parts = job.get("parts") or []
+    if not parts:
+        return
+    total = sum(100 if p["status"] == "done" else p.get("progress", 0)
+                for p in parts)
+    job["progress"] = int(total / len(parts))
+    done = sum(1 for p in parts if p["status"] == "done")
+    job["stage"] = f"রেন্ডার হচ্ছে… {done}/{len(parts)} পার্ট তৈরি"
+
+
+def _maybe_delete_source(job: dict):
+    """Source may be deleted once every part is done (parts stay)."""
+    parts = job.get("parts") or []
+    if parts and all(p["status"] == "done" for p in parts):
+        src = job.get("source_path")
+        if src and Path(src).exists():
+            Path(src).unlink(missing_ok=True)
+            job["source_deleted"] = True
+            save_job(job["job_id"])
+            log.info("job %s source deleted after all parts done",
+                     job["job_id"])
+
+
+def prepare_and_render(job_id: str):
+    """Probe the source, plan parts, start background renders."""
+    job = load_job(job_id)
+    try:
+        info = probe(Path(job["source_path"]))
+        if info["duration"] <= 0:
+            raise RuntimeError("ভিডিওর দৈর্ঘ্য পড়া যাচ্ছে না।")
+        job["source_info"] = info
+        if job.get("source_type") == "upload" and not job.get("title_locked"):
+            job["title"] = job.get("title") or info["title"]
+        plan_parts(job, info)
+        job.update(status="processing", progress=0, stage="রেন্ডার শুরু হচ্ছে…")
+        save_job(job_id)
+        start_renders(job_id)
+    except Exception as e:
+        log.exception("prepare failed job %s", job_id)
+        update_job(job_id, status="error", stage="ব্যর্থ",
+                   error=str(e)[:300])
+
+
+# ---------------------------------------------------------------- YouTube
+def youtube_video_id(url: str):
+    try:
+        u = urlparse(url.strip())
+    except Exception:
+        return None
+    host = (u.hostname or "").lower()
+    if host not in YOUTUBE_HOSTS:
+        return None
+    if host == "youtu.be":
+        vid = u.path.strip("/").split("/")[0]
+        return vid or None
+    qs = parse_qs(u.query)
+    if qs.get("v"):
+        return qs["v"][0]
+    m = re.match(r"/(shorts|live|embed)/([\w-]{6,})", u.path)
+    return m.group(2) if m else None
+
+
+def bengali_youtube_error(msg: str) -> str:
+    m = (msg or "").lower()
+    if "private" in m:
+        return "এই ভিডিওটি Private — ডাউনলোড করা যাবে না। নিজের ভিডিও হলে Public/Unlisted করে আবার চেষ্টা করুন।"
+    if "age" in m or "confirm your age" in m:
+        return "এই ভিডিওতে বয়স-সীমা (age restriction) আছে — লগইন ছাড়া ডাউনলোড করা যাচ্ছে না।"
+    if "sign in" in m or "bot" in m or "login" in m:
+        return "YouTube বট-চেক দিচ্ছে (sign in চাইছে) — এখন ডাউনলোড করা যাচ্ছে না। কিছুক্ষণ পরে আবার চেষ্টা করুন, অথবা ফাইলটি আপলোড করুন।"
+    if "unavailable" in m or "not available" in m or "removed" in m:
+        return "ভিডিওটি পাওয়া যাচ্ছে না (মুছে ফেলা হয়েছে বা এই অঞ্চলে পাওয়া যাচ্ছে না)। লিংকটি ঠিক আছে কিনা দেখুন।"
+    if "too large" in m or "filesize" in m or "max-filesize" in m:
+        return f"ভিডিওটি অনেক বড় — সর্বোচ্চ {MAX_DOWNLOAD_MB} MB পর্যন্ত ডাউনলোড করা যাবে।"
+    if "url" in m or "unsupported" in m:
+        return "এই লিংকটি সঠিক YouTube ভিডিও লিংক মনে হচ্ছে না।"
+    return "ডাউনলোড ব্যর্থ হয়েছে। লিংকটি ঠিক আছে কিনা দেখে আবার চেষ্টা করুন।"
+
+
+def download_youtube(job_id: str, url: str):
+    job = load_job(job_id)
+    try:
+        import yt_dlp
+    except ImportError:
+        update_job(job_id, status="error", stage="ব্যর্থ",
+                   error="সার্ভারে yt-dlp ইনস্টল করা নেই। "
+                         "pip install -r requirements.txt চালান।")
+        return
+    dest_base = UPLOADS / job_id
+    last = {"t": 0.0}
+
+    def hook(d):
+        now = time.time()
+        if d.get("status") == "downloading" and now - last["t"] > 1:
+            last["t"] = now
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            done = d.get("downloaded_bytes") or 0
+            pct = int(done / total * 100) if total else 0
+            update_job(job_id, status="downloading",
+                       download_progress=min(99, pct),
+                       stage=f"YouTube থেকে ডাউনলোড হচ্ছে… {pct}%")
+        elif d.get("status") == "finished":
+            update_job(job_id, download_progress=100,
+                       stage="ডাউনলোড শেষ, অডিও-ভিডিও জোড়া লাগানো হচ্ছে (merge)…")
+
+    opts = {
+        # NOTE: forcing vcodec^=avc1 was tested and YouTube returned
+        # HTTP 403 for that format's URL; this selector is the proven one.
+        # (It may pick AV1/VP9, which then re-encodes to H.264 parts.)
+        "format": ("bv*[height<=1080][ext=mp4]+ba[ext=m4a]"
+                   "/b[height<=1080][ext=mp4]"
+                   "/bv*[height<=1080]+ba/b[height<=1080]/b"),
+        "merge_output_format": "mp4",
+        "outtmpl": str(dest_base) + ".%(ext)s",
+        "noplaylist": True,
+        "quiet": True, "no_warnings": True,
+        "progress_hooks": [hook],
+        "max_filesize": MAX_DOWNLOAD_MB * 1024 * 1024,
+        "retries": 3, "fragment_retries": 3,
+        "socket_timeout": 30,
+    }
+    try:
+        update_job(job_id, status="downloading", download_progress=0,
+                   stage="ভিডিওর তথ্য আনা হচ্ছে…")
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            title = info.get("title") or "video"
+            approx = info.get("filesize") or info.get("filesize_approx") or 0
+            if approx and approx > MAX_DOWNLOAD_MB * 1024 * 1024:
+                raise RuntimeError("too large")
+            update_job(job_id, title=title, title_locked=True,
+                       channel=info.get("channel") or info.get("uploader"))
+            ydl.download([url])
+        candidates = sorted(UPLOADS.glob(job_id + ".*"))
+        candidates = [c for c in candidates
+                      if c.suffix.lower() in ALLOWED_EXTS and c.stat().st_size > 0]
+        if not candidates:
+            raise RuntimeError("download produced no file")
+        source = max(candidates, key=lambda c: c.stat().st_size)
+        for c in candidates:
+            if c != source:
+                c.unlink(missing_ok=True)
+        update_job(job_id, source_path=str(source), download_progress=100,
+                   stage="ডাউনলোড সম্পন্ন, ক্লিপ বানানো শুরু হচ্ছে…")
+        prepare_and_render(job_id)
+    except Exception as e:
+        log.exception("youtube download failed job %s", job_id)
+        for c in UPLOADS.glob(job_id + ".*"):
+            c.unlink(missing_ok=True)
+        update_job(job_id, status="error", stage="ব্যর্থ",
+                   error=bengali_youtube_error(str(e)))
+
+
+# ---------------------------------------------------------------- API
+@app.get("/")
+def home():
+    return FileResponse(ROOT / "static" / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "version": "3.0.0"}
+
+
+@app.get("/api/info")
+def info():
+    def ver(tool):
+        try:
+            return subprocess.run([tool, "-version"], capture_output=True,
+                                  text=True, timeout=10).stdout.splitlines()[0]
+        except Exception:
+            return None
+    try:
+        import yt_dlp
+        ytdlp_v = yt_dlp.version.__version__
+    except Exception:
+        ytdlp_v = None
+    return {"ffmpeg": ver("ffmpeg"), "ffprobe": ver("ffprobe"),
+            "yt_dlp": ytdlp_v,
+            "nvenc_available": bool(NVENC_AVAILABLE and USE_NVENC_ENV != "cpu"),
+            "encoder": "h264_nvenc" if (NVENC_AVAILABLE and USE_NVENC_ENV != "cpu")
+                       else "libx264",
+            "max_upload_mb": MAX_UPLOAD_MB,
+            "max_download_mb": MAX_DOWNLOAD_MB,
+            "retention_days": RETENTION_DAYS,
+            "max_parallel_renders": MAX_PARALLEL_RENDERS}
+
+
+def _settings_from_form(minutes, formats, hflip, vflip,
+                        brightness, contrast, saturation, filter_name):
+    s = validate_settings(minutes, brightness, contrast, saturation,
+                          filter_name, formats)
+    s["hflip"] = bool(hflip)
+    s["vflip"] = bool(vflip)
+    return s
+
+
+def _new_job(source_type: str, title: str, settings: dict) -> dict:
     job_id = uuid.uuid4().hex[:12]
-    source = UPLOADS / f'{job_id}{suffix}'
-    with source.open('wb') as f: shutil.copyfileobj(file.file, f)
-    selected = ['horizontal','vertical'] if formats == 'both' else [formats]
-    with lock: jobs[job_id] = {'status':'queued','progress':0,'completed_parts':0,'outputs':[],'title':Path(file.filename or 'video').stem}
-    background_tasks.add_task(process_job, job_id, source, Path(file.filename or 'video').stem, minutes, selected, hflip, vflip, brightness, contrast, saturation, filter_name)
-    return {'job_id':job_id,'status':'queued'}
+    job = {"job_id": job_id, "created_at": time.time(),
+           "updated_at": time.time(), "source_type": source_type,
+           "title": title, "title_locked": False, "channel": None,
+           "status": "queued", "stage": "অপেক্ষা করছে…",
+           "progress": 0, "download_progress": 0,
+           "settings": settings, "source_info": None,
+           "source_path": None, "source_deleted": False,
+           "parts": [], "total_parts": 0, "error": None}
+    with _lock:
+        _jobs[job_id] = job
+    save_job(job_id)
+    return job
 
-@app.get('/api/jobs/{job_id}')
+
+def _check_extension(filename: str) -> str:
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in ALLOWED_EXTS:
+        raise HTTPException(400, "শুধু MP4, MOV, MKV ও WebM ভিডিও ফাইল দেওয়া যাবে।")
+    return suffix
+
+
+@app.post("/api/jobs/upload")
+async def create_upload_job(
+        file: UploadFile = File(...), minutes: float = Form(10),
+        formats: str = Form("both"), hflip: bool = Form(False),
+        vflip: bool = Form(False), brightness: float = Form(0),
+        contrast: float = Form(1), saturation: float = Form(1),
+        filter_name: str = Form("none")):
+    settings = _settings_from_form(minutes, formats, hflip, vflip,
+                                   brightness, contrast, saturation,
+                                   filter_name)
+    suffix = _check_extension(file.filename or "")
+    title = sanitize_title(Path(file.filename or "video").stem)
+    job = _new_job("upload", title, settings)
+    job_id = job["job_id"]
+    source = UPLOADS / f"{job_id}{suffix}"
+    max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+    written = 0
+    try:
+        with source.open("wb") as f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise HTTPException(
+                        413, f"ফাইলটি অনেক বড়। সর্বোচ্চ {MAX_UPLOAD_MB} MB দেওয়া যাবে।")
+                f.write(chunk)
+    except HTTPException:
+        source.unlink(missing_ok=True)
+        update_job(job_id, status="error", stage="ব্যর্থ",
+                   error=f"ফাইলটি অনেক বড়। সর্বোচ্চ {MAX_UPLOAD_MB} MB দেওয়া যাবে।")
+        raise
+    if written == 0:
+        source.unlink(missing_ok=True)
+        raise HTTPException(400, "আপলোড করা ফাইলটি খালি।")
+    update_job(job_id, source_path=str(source),
+               stage="আপলোড সম্পন্ন, ক্লিপ বানানো শুরু হচ্ছে…")
+    _download_pool.submit(prepare_and_render, job_id)
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.post("/api/jobs/youtube")
+async def create_youtube_job(
+        url: str = Form(...), own_video: bool = Form(False),
+        minutes: float = Form(10), formats: str = Form("both"),
+        hflip: bool = Form(False), vflip: bool = Form(False),
+        brightness: float = Form(0), contrast: float = Form(1),
+        saturation: float = Form(1), filter_name: str = Form("none")):
+    settings = _settings_from_form(minutes, formats, hflip, vflip,
+                                   brightness, contrast, saturation,
+                                   filter_name)
+    if not own_video:
+        raise HTTPException(400, "আগে “এটা আমার নিজের ভিডিও” ঘরে টিক দিন।")
+    if not youtube_video_id(url or ""):
+        raise HTTPException(400, "এই লিংকটি সঠিক YouTube ভিডিও লিংক মনে হচ্ছে না।")
+    job = _new_job("youtube", "YouTube ভিডিও", settings)
+    job["youtube_url"] = url.strip()
+    save_job(job["job_id"])
+    _download_pool.submit(download_youtube, job["job_id"], url.strip())
+    return {"job_id": job["job_id"], "status": "downloading"}
+
+
+@app.get("/api/jobs")
+def list_jobs(limit: int = 20):
+    jobs = []
+    for p in sorted(JOBSTORE.glob("*.json"),
+                    key=lambda x: x.stat().st_mtime, reverse=True):
+        job = load_job(p.stem)
+        if job:
+            jobs.append(public_job(job))
+        if len(jobs) >= max(1, min(limit, 50)):
+            break
+    return {"jobs": jobs}
+
+
+def _get_job_or_404(job_id: str) -> dict:
+    if not re.fullmatch(r"[a-f0-9]{12}", job_id or ""):
+        raise HTTPException(404, "Job পাওয়া যায়নি।")
+    job = load_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Job পাওয়া যায়নি।")
+    return job
+
+
+@app.get("/api/jobs/{job_id}")
 def job_status(job_id: str):
-    with lock:
-        if job_id not in jobs: raise HTTPException(404,'Job not found')
-        return jobs[job_id]
+    return public_job(_get_job_or_404(job_id))
 
-@app.get('/download/{job_id}/{filename}')
-def download_file(job_id: str, filename: str):
-    path = OUTPUTS / job_id / Path(filename).name
-    if not path.exists(): raise HTTPException(404,'File not found')
-    return FileResponse(path, filename=path.name, media_type='video/mp4')
 
-@app.get('/download-zip/{job_id}')
+@app.post("/api/jobs/{job_id}/parts/{part_id}/retry")
+def retry_part(job_id: str, part_id: str):
+    job = _get_job_or_404(job_id)
+    reconcile(job)
+    part = next((p for p in job.get("parts", []) if p["id"] == part_id), None)
+    if part is None:
+        raise HTTPException(404, "পার্ট পাওয়া যায়নি।")
+    if part["status"] == "done":
+        return {"ok": True, "status": "done"}
+    if part["status"] == "missing":
+        raise HTTPException(410, part.get("error") or "ফাইলটি আর নেই।")
+    if job.get("source_deleted") or not job.get("source_path") \
+            or not Path(job["source_path"]).exists():
+        raise HTTPException(410, "সোর্স ভিডিও ফাইলটি সার্ভারে আর নেই। "
+                                 "ভিডিওটি আবার দিয়ে নতুন করে বানান।")
+    part["status"] = "pending"
+    job["status"] = "processing"
+    save_job(job_id)
+    start_renders(job_id)   # idempotent — never double-renders
+    return {"ok": True, "status": "rendering"}
+
+
+@app.get("/download/{job_id}/{part_id}")
+def download_part(job_id: str, part_id: str):
+    job = _get_job_or_404(job_id)
+    reconcile(job)
+    part = next((p for p in job.get("parts", []) if p["id"] == part_id), None)
+    if part is None:
+        raise HTTPException(404, "পার্ট পাওয়া যায়নি।")
+    path = part_path(job_id, part)
+    if part["status"] != "done" or not path.exists():
+        return JSONResponse(
+            status_code=410,
+            content={"error": part.get("error") or
+                     "এই পার্টটি এখনো তৈরি হয়নি।"})
+    # FileResponse honours Range requests, so the page can download in
+    # chunks, show percent, and retry a dropped chunk.
+    return FileResponse(path, filename=part["name"], media_type="video/mp4")
+
+
+@app.get("/download-zip/{job_id}")
 def download_zip(job_id: str):
-    path = OUTPUTS / f'{job_id}.zip'
-    if not path.exists(): raise HTTPException(404,'ZIP not ready')
-    return FileResponse(path, filename=f'ClipMaster_{job_id}.zip', media_type='application/zip')
+    job = _get_job_or_404(job_id)
+    reconcile(job)
+    done = [p for p in job.get("parts", []) if p["status"] == "done"
+            and part_path(job_id, p).exists()]
+    if not done:
+        raise HTTPException(404, "ZIP বানানোর মতো তৈরি পার্ট এখনো নেই।")
+    zip_path = OUTPUTS / f"{job_id}.zip"
+    newest = max(part_path(job_id, p).stat().st_mtime for p in done)
+    if not zip_path.exists() or zip_path.stat().st_mtime < newest:
+        tmp = OUTPUTS / f"{job_id}.zip.tmp"
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            for p in done:
+                z.write(part_path(job_id, p), p["name"])
+        tmp.replace(zip_path)
+    zip_name = f"{sanitize_title(job['title'])} - সব পার্ট.zip"
+    return FileResponse(zip_path, filename=zip_name,
+                        media_type="application/zip")
+
+
+# Startup: retention cleanup (whole old jobs only), reconcile any job
+# that was mid-render when the server last stopped, hourly cleanup.
+cleanup_old_jobs()
+for _p in JOBSTORE.glob("*.json"):
+    _job = load_job(_p.stem)
+    if _job:
+        reconcile(_job)
+threading.Thread(target=_cleanup_loop, daemon=True,
+                 name="cleanup").start()

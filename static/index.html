@@ -1,15 +1,501 @@
-<!doctype html>
-<html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClipMaster Studio</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet"><style>
-:root{--bg:#0b1020;--panel:#131b2f;--panel2:#19233b;--line:#263451;--muted:#93a1bb;--text:#eef3ff;--accent:#7c6cff;--cyan:#35c9d0;--good:#42d39a}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#1d2450 0,transparent 35%),var(--bg);color:var(--text);font-family:Inter,'Noto Sans Bengali',sans-serif}.wrap{max-width:1180px;margin:auto;padding:28px 22px 60px}.top{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}.brand{display:flex;gap:12px;align-items:center;font-weight:800;font-size:21px}.logo{width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,var(--accent),var(--cyan));display:grid;place-items:center;font-size:21px}.pill{border:1px solid #344364;border-radius:30px;padding:8px 13px;color:#b9c6df;font-size:12px}.hero{margin:30px 0 24px}.hero h1{font-size:clamp(28px,4vw,43px);margin:0 0 9px;letter-spacing:-1.5px}.hero p{color:var(--muted);margin:0;line-height:1.7}.layout{display:grid;grid-template-columns:1.15fr .85fr;gap:18px}.panel{background:linear-gradient(180deg,rgba(24,34,58,.96),rgba(17,25,44,.96));border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 18px 50px #0002}.panel h2{font-size:17px;margin:0 0 17px}.drop{border:1px dashed #52618a;background:#10182b;border-radius:14px;padding:25px;text-align:center;cursor:pointer}.drop strong{display:block;margin:10px 0 5px}.drop small,.muted{color:var(--muted)}input,select{font:inherit;color:var(--text);background:#0d1527;border:1px solid #33415f;border-radius:10px;padding:11px;width:100%;outline:none}input[type=file]{display:none}.urlrow{display:flex;gap:8px;margin:14px 0}.urlrow input{flex:1}.btn{border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--accent),#5b8cff);color:white}.btn:disabled{opacity:.5;cursor:not-allowed}.btn.secondary{background:#263451;color:#dce5fa}.fileinfo{margin-top:12px;padding:12px;border-radius:10px;background:#0e192b;color:#b9c6df;font-size:13px;display:none}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.field{margin:13px 0}.field label{display:block;color:#bac6dc;font-size:13px;margin-bottom:7px}.range{display:flex;align-items:center;gap:10px}.range input{padding:0;accent-color:var(--accent)}.range output{width:42px;text-align:right;color:var(--cyan);font-size:12px}.checkrow{display:flex;gap:17px;flex-wrap:wrap;margin:14px 0}.checkrow label{display:flex;align-items:center;gap:7px;color:#cbd5e8;font-size:13px}.checkrow input{width:auto;accent-color:var(--accent)}.notice{background:#2b2417;border:1px solid #62502b;color:#e9d7a8;border-radius:11px;padding:12px;font-size:12px;line-height:1.6;margin-top:14px}.action{margin-top:18px;width:100%;padding:14px}.progressbox{display:none;margin-top:18px}.bar{height:9px;background:#263451;border-radius:10px;overflow:hidden;margin:9px 0}.bar div{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--cyan));transition:width .3s}.status{font-size:13px;color:#b9c6df}.results{margin-top:18px;display:grid;gap:9px}.result{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#10182b;border:1px solid #293958;padding:12px;border-radius:11px;font-size:13px}.result a{color:#8fdde2;text-decoration:none;font-weight:700}.footer{color:#65738e;text-align:center;font-size:12px;margin-top:28px}@media(max-width:800px){.layout{grid-template-columns:1fr}.top{align-items:flex-start}.pill{display:none}.wrap{padding:18px 13px 40px}.panel{padding:17px}}
-</style></head><body><main class="wrap"><header class="top"><div class="brand"><div class="logo">▶</div><span>ClipMaster <span style="color:var(--cyan)">Studio</span></span></div><div class="pill">VIDEO SPLITTER · EDITOR</div></header><section class="hero"><h1>Long video থেকে <span style="color:var(--cyan)">ready-made clips</span></h1><p>ভিডিও আপলোড করুন, ১০ মিনিটের পার্ট তৈরি করুন, কালার ঠিক করুন এবং একসঙ্গে ডাউনলোড করুন।</p></section>
-<div class="layout"><section class="panel"><h2>① ভিডিও যোগ করুন</h2><div class="drop" id="drop"><div style="font-size:30px">⬆</div><strong>ভিডিও ফাইল এখানে Drag & Drop করুন</strong><small>অথবা Browse করে MP4, MOV, MKV নির্বাচন করুন</small><input id="file" type="file" accept="video/*"></div><div class="fileinfo" id="fileinfo"></div><div class="urlrow"><input id="yturl" placeholder="YouTube URL পেস্ট করুন (তথ্য/রেফারেন্স)"><button class="btn secondary" id="urlbtn">যাচাই</button></div><div class="muted" id="urlmsg" style="font-size:12px">YouTube watch URL থেকে সরাসরি ডাউনলোড করা হয় না। ভিডিও ফাইল আপলোড করুন অথবা অনুমোদিত direct media URL ব্যবহার করুন।</div><div class="notice">শুধু নিজের তৈরি বা ব্যবহারের অনুমতি থাকা ভিডিও ব্যবহার করুন। YouTube URL যাচাই করা মানেই ভিডিও ডাউনলোড হবে না।</div></section>
-<section class="panel"><h2>② Split ও Export Settings</h2><div class="grid2"><div class="field"><label>প্রতি ক্লিপের দৈর্ঘ্য</label><select id="minutes"><option value="10" selected>১০ মিনিট</option><option value="5">৫ মিনিট</option><option value="15">১৫ মিনিট</option><option value="20">২০ মিনিট</option><option value="30">৩০ মিনিট</option></select></div><div class="field"><label>Output Format</label><select id="format"><option value="both" selected>দুটোই (16:9 + 9:16)</option><option value="horizontal">Horizontal 16:9</option><option value="vertical">Vertical 9:16</option></select></div></div><div class="field"><label>Flip</label><div class="checkrow"><label><input type="checkbox" id="hflip"> Horizontal Flip</label><label><input type="checkbox" id="vflip"> Vertical Flip</label></div></div><div class="field"><label>Brightness <span id="brightval">0</span></label><div class="range"><input id="brightness" type="range" min="-1" max="1" step="0.05" value="0"></div></div><div class="field"><label>Contrast <span id="contrastval">1.00</span></label><div class="range"><input id="contrast" type="range" min="0.5" max="2" step="0.05" value="1"></div></div><div class="field"><label>Saturation <span id="satval">1.00</span></label><div class="range"><input id="saturation" type="range" min="0" max="2" step="0.05" value="1"></div></div><div class="field"><label>Color Filter</label><select id="filter"><option value="none">Original</option><option value="warm">Warm</option><option value="cool">Cool</option><option value="vivid">Vivid</option><option value="mono">Black & White</option><option value="vintage">Vintage</option></select></div><button class="btn action" id="start" disabled>✦ ভিডিও Split ও Export করুন</button><div class="progressbox" id="progressbox"><div class="status" id="status">Processing...</div><div class="bar"><div id="bar"></div></div><div class="status" id="percent">0%</div><div id="results" class="results"></div></div></section></div><div class="footer">ClipMaster Studio · Local processing server required · FFmpeg powered</div></main>
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipMaster Studio — লং ভিডিও থেকে ক্লিপ</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, "Noto Sans Bengali", sans-serif;
+         background:#fff; color:#1c1c28; font-size:17px; line-height:1.5; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 18px 14px 60px; }
+  header { display:flex; align-items:center; gap:10px; padding:6px 2px 14px; }
+  .logo { width:42px; height:42px; border-radius:12px; flex:0 0 auto;
+          background:linear-gradient(135deg,#7c3aed,#ec4899);
+          display:flex; align-items:center; justify-content:center;
+          color:#fff; font-size:22px; }
+  header h1 { font-size:24px; margin:0; }
+  header p { margin:0; color:#666; font-size:14px; }
+  .hero { border-radius:28px; padding:38px 22px 30px; text-align:center;
+          background:linear-gradient(120deg,#fbcfe8 0%,#bae6fd 45%,#fde68a 100%); }
+  .hero h2 { font-size:clamp(24px,4.5vw,38px); margin:0 0 24px; }
+  .linkrow { display:flex; gap:12px; justify-content:center; align-items:stretch;
+             flex-wrap:wrap; }
+  .linkbox { display:flex; align-items:center; flex:1 1 420px; max-width:640px;
+             background:#fff; border:2px solid #a5b4fc; border-radius:999px;
+             padding:5px 5px 5px 18px; gap:8px; }
+  .linkbox input { flex:1; border:0; outline:0; font-size:16px; min-width:0;
+                   background:transparent; }
+  .btn { border:0; cursor:pointer; font-size:17px; font-weight:700;
+         border-radius:999px; padding:13px 26px; }
+  .btn:disabled { opacity:.55; cursor:wait; }
+  .btn-grad { color:#fff; background:linear-gradient(90deg,#ec4899,#7c3aed);
+              white-space:nowrap; }
+  .btn-black { background:#17171f; color:#fff; white-space:nowrap; }
+  .btn-soft { background:#eef2ff; color:#3730a3; padding:10px 18px; font-size:15px; }
+  .own { margin:16px auto 0; display:flex; gap:9px; justify-content:center;
+         align-items:center; font-size:16px; cursor:pointer; max-width:640px; }
+  .own input { width:20px; height:20px; accent-color:#7c3aed; }
+  .pills { margin-top:20px; display:flex; gap:9px; justify-content:center;
+           flex-wrap:wrap; align-items:center; }
+  .pill { border:2px solid rgba(255,255,255,.9); background:rgba(255,255,255,.55);
+          border-radius:999px; padding:9px 20px; font-size:16px; font-weight:600;
+          cursor:pointer; }
+  .pill.on { background:#0ea5e9; color:#fff; border-color:#0ea5e9; }
+  .pills input[type=number] { width:92px; padding:9px 12px; border-radius:999px;
+          border:2px solid rgba(255,255,255,.9); font-size:16px; }
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:20px;
+          padding:20px; margin-top:20px; box-shadow:0 2px 14px rgba(0,0,0,.05); }
+  .card h3 { margin:0 0 14px; font-size:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+          gap:16px; }
+  label.lbl { display:block; font-weight:600; margin-bottom:7px; font-size:15px; }
+  select, .num { width:100%; padding:11px; border:1px solid #d1d5db;
+                 border-radius:12px; font-size:16px; background:#fff; }
+  input[type=range] { width:100%; accent-color:#7c3aed; }
+  .checkrow { display:flex; gap:18px; flex-wrap:wrap; }
+  .checkrow label { display:flex; gap:8px; align-items:center; cursor:pointer; }
+  .checkrow input { width:19px; height:19px; accent-color:#7c3aed; }
+  #previewWrap { text-align:center; }
+  #preview { max-width:100%; max-height:340px; border-radius:14px; background:#000; }
+  .hint { color:#666; font-size:14px; }
+  .bar { height:16px; background:#e5e7eb; border-radius:999px; overflow:hidden; }
+  .bar > div { height:100%; width:0; border-radius:999px;
+               background:linear-gradient(90deg,#ec4899,#7c3aed);
+               transition:width .5s; }
+  .err { background:#fef2f2; border:1px solid #fecaca; color:#991b1b;
+         border-radius:14px; padding:13px 16px; margin-top:14px; }
+  .parts { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr));
+           gap:16px; margin-top:16px; }
+  .part { border:1px solid #e5e7eb; border-radius:16px; padding:15px; }
+  .part h4 { margin:0 0 6px; font-size:16px; word-break:break-word; }
+  .part .meta { color:#555; font-size:14px; margin-bottom:10px; }
+  .part video { width:100%; border-radius:10px; background:#000; margin-bottom:10px; }
+  .part .row { display:flex; gap:9px; flex-wrap:wrap; }
+  .badge { display:inline-block; padding:2px 11px; border-radius:999px;
+           font-size:13px; font-weight:700; }
+  .b-done { background:#dcfce7; color:#166534; }
+  .b-run { background:#dbeafe; color:#1e40af; }
+  .b-fail { background:#fee2e2; color:#991b1b; }
+  .jobitem { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;
+             padding:11px 0; border-bottom:1px solid #f0f0f0; cursor:pointer; }
+  .jobitem:last-child { border-bottom:0; }
+
+  #ytPreviewCard[hidden] { display:none; }
+  .yt-preview-grid { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(220px,.7fr); gap:16px; align-items:start; }
+  .yt-frame { width:100%; aspect-ratio:16/9; border:0; border-radius:14px; background:#111; }
+  .plan-box { background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:14px; }
+  @media(max-width:650px){ .yt-preview-grid{grid-template-columns:1fr;} }
+
+  @media (max-width:560px){ .linkbox{flex-basis:100%} .btn-black{width:100%} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">▶</div>
+    <div>
+      <h1>ClipMaster Studio</h1>
+      <p>নিজের লং ভিডিও → সর্বোচ্চ ১০ মিনিটের পার্ট</p>
+    </div>
+  </header>
+
+  <section class="hero">
+    <h2>আপনার লং ভিডিও থেকে ক্লিপ বানান</h2>
+    <div class="linkrow">
+      <div class="linkbox">
+        <span aria-hidden="true">🔗</span>
+        <input id="ytUrl" type="url" placeholder="নিজের YouTube ভিডিওর লিংক পেস্ট করুন">
+        <button class="btn btn-grad" id="makeBtn">★ ক্লিপ বানান</button>
+      </div>
+      <span style="align-self:center;font-weight:600">অথবা</span>
+      <button class="btn btn-black" id="uploadBtn">ফাইল আপলোড</button>
+      <input id="fileInput" type="file" accept=".mp4,.mov,.mkv,.webm,video/*" hidden>
+    </div>
+    <label class="own">
+      <input type="checkbox" id="ownVideo">
+      <span>এটা আমার নিজের ভিডিও</span>
+    </label>
+    <div class="pills" id="pills">
+      <span style="font-weight:700">প্রতি পার্ট:</span>
+      <button class="pill" data-min="1">১ মিনিট</button>
+      <button class="pill" data-min="3">৩ মিনিট</button>
+      <button class="pill" data-min="5">৫ মিনিট</button>
+      <button class="pill on" data-min="10">১০ মিনিট</button>
+      <input type="number" id="customMin" min="0.1" max="10" step="0.5"
+             placeholder="নিজের (মি.)">
+    </div>
+    <div id="topError"></div>
+  </section>
+
+
+  <section class="card" id="ytPreviewCard" hidden>
+    <h3>YouTube ভিডিও প্রিভিউ ও পার্ট প্ল্যান</h3>
+    <div class="yt-preview-grid">
+      <iframe id="ytFrame" class="yt-frame" title="YouTube ভিডিও প্রিভিউ"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+      <div class="plan-box">
+        <strong id="ytPlanTitle">ভিডিওর তথ্য</strong>
+        <p class="hint" id="ytPlanStatus">ভিডিও লোড হলে দৈর্ঘ্য ও পার্ট সংখ্যা এখানে দেখা যাবে।</p>
+        <p><strong>প্রতি পার্ট:</strong> <span id="ytPlanMinutes">১০</span> মিনিট</p>
+        <p><strong>মোট পার্ট:</strong> <span id="ytPlanCount">—</span></p>
+        <p class="hint">এটি YouTube-এর এমবেডেড প্রিভিউ। ভিডিও প্রসেস করার জন্য অনুমোদিত মূল ফাইল আপলোড বা অনুমোদিত মিডিয়া সোর্স ব্যবহার করুন।</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>সেটিংস</h3>
+    <div class="grid">
+      <div>
+        <label class="lbl" for="formats">আউটপুট ফরম্যাট</label>
+        <select id="formats">
+          <option value="both" selected>দুটোই — Horizontal 16:9 + Vertical 9:16</option>
+          <option value="horizontal">শুধু Horizontal 16:9</option>
+          <option value="vertical">শুধু Vertical 9:16</option>
+        </select>
+        <p class="hint">Vertical-এ মাঝখান থেকে crop হয়। ভিডিও বড় (upscale) করা হয় না — 720p থাকলে 720p-ই থাকবে।</p>
+      </div>
+      <div>
+        <label class="lbl" for="filter">ফিল্টার</label>
+        <select id="filter">
+          <option value="none" selected>Original</option>
+          <option value="warm">Warm</option>
+          <option value="cool">Cool</option>
+          <option value="vivid">Vivid</option>
+          <option value="mono">Black &amp; White</option>
+          <option value="vintage">Vintage</option>
+        </select>
+        <label class="lbl" style="margin-top:14px">Flip</label>
+        <div class="checkrow">
+          <label><input type="checkbox" id="hflip"> Horizontal Flip</label>
+          <label><input type="checkbox" id="vflip"> Vertical Flip</label>
+        </div>
+      </div>
+      <div>
+        <label class="lbl">Brightness <span id="bVal">0</span></label>
+        <input type="range" id="brightness" min="-0.5" max="0.5" step="0.01" value="0">
+        <label class="lbl">Contrast <span id="cVal">1</span></label>
+        <input type="range" id="contrast" min="0.5" max="1.5" step="0.01" value="1">
+        <label class="lbl">Saturation <span id="sVal">1</span></label>
+        <input type="range" id="saturation" min="0" max="2" step="0.01" value="1">
+      </div>
+      <div id="previewWrap">
+        <label class="lbl">লাইভ প্রিভিউ</label>
+        <video id="preview" controls playsinline muted></video>
+        <p class="hint" id="previewHint">ফাইল সিলেক্ট করলে এখানে প্রিভিউ দেখা যাবে। Flip/কালার বদলালে প্রিভিউতেও বদলাবে (আনুমানিক)।</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="jobCard" hidden>
+    <h3 id="jobTitle">কাজ চলছে…</h3>
+    <p id="jobStage" class="hint"></p>
+    <div class="bar"><div id="jobBar"></div></div>
+    <div id="jobError"></div>
+    <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap">
+      <button class="btn btn-black" id="zipBtn" hidden>সব পার্ট ZIP ডাউনলোড</button>
+    </div>
+    <div class="parts" id="parts"></div>
+  </section>
+
+  <section class="card">
+    <h3>আগের কাজগুলো</h3>
+    <div id="jobList"><p class="hint">লোড হচ্ছে…</p></div>
+    <p class="hint">তৈরি পার্ট ৭ দিন পর্যন্ত সার্ভারে থাকে।</p>
+  </section>
+</div>
+
 <script>
-const $=id=>document.getElementById(id);let selectedFile=null,jobId=null,pollTimer=null;
-$('drop').onclick=()=>$('file').click();$('file').onchange=e=>setFile(e.target.files[0]);$('drop').ondragover=e=>{e.preventDefault();$('drop').style.borderColor='#7c6cff'};$('drop').ondrop=e=>{e.preventDefault();setFile(e.dataTransfer.files[0])};
-function setFile(f){if(!f)return;if(!f.type.startsWith('video/')){alert('একটি ভিডিও ফাইল নির্বাচন করুন।');return}selectedFile=f;$('fileinfo').style.display='block';$('fileinfo').textContent=`${f.name} · ${(f.size/1024/1024).toFixed(1)} MB`;$('start').disabled=false}
-$('urlbtn').onclick=()=>{const u=$('yturl').value.trim();if(!u){$('urlmsg').textContent='প্রথমে YouTube URL দিন।';return}try{const x=new URL(u);if(!['youtube.com','www.youtube.com','youtu.be','m.youtube.com'].includes(x.hostname))throw 0;$('urlmsg').textContent='লিংকটি YouTube URL হিসেবে শনাক্ত হয়েছে। কপিরাইট/অনুমতি যাচাই করে ভিডিও ফাইল আপলোড করুন।'}catch{$('urlmsg').textContent='সঠিক YouTube URL দিন।'}};
-[['brightness','brightval',2],['contrast','contrastval',2],['saturation','satval',2]].forEach(([a,b,d])=>$(a).oninput=()=>$(b).textContent=Number($(a).value).toFixed(d===2?2:2));
-$('start').onclick=async()=>{if(!selectedFile)return;const btn=$('start');btn.disabled=true;$('progressbox').style.display='block';$('results').innerHTML='';$('status').textContent='ভিডিও আপলোড হচ্ছে…';$('bar').style.width='2%';$('percent').textContent='2%';const fd=new FormData();fd.append('file',selectedFile);fd.append('minutes',$('minutes').value);fd.append('formats',$('format').value);fd.append('hflip',$('hflip').checked);fd.append('vflip',$('vflip').checked);fd.append('brightness',$('brightness').value);fd.append('contrast',$('contrast').value);fd.append('saturation',$('saturation').value);fd.append('filter_name',$('filter').value);try{const r=await fetch('/api/jobs',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw Error(d.detail||'Upload failed');jobId=d.job_id;poll()}catch(e){$('status').textContent='সমস্যা: '+e.message;btn.disabled=false}};
-async function poll(){try{const r=await fetch('/api/jobs/'+jobId);const d=await r.json();$('bar').style.width=d.progress+'%';$('percent').textContent=d.progress+'%';$('status').textContent=d.status==='done'?'সম্পন্ন!':d.status==='error'?'ব্যর্থ: '+d.error:`${d.completed_parts||0}টি পার্ট সম্পন্ন · ${d.status==='queued'?'Queue': 'Processing'}`;if(d.status==='done'){let html=`<div class="result"><b>সব ক্লিপ একসঙ্গে</b><a href="${d.zip_url}">ZIP Download ↓</a></div>`;for(const x of d.outputs)html+=`<div class="result"><span>${x.name}</span><a href="${x.url}">Download ↓</a></div>`;$('results').innerHTML=html;$('start').disabled=false;return}if(d.status==='error'){$('start').disabled=false;return}pollTimer=setTimeout(poll,2500)}catch(e){$('status').textContent='Status check failed: '+e.message;$('start').disabled=false}}
-</script></body></html>
+const $ = id => document.getElementById(id);
+let minutes = 10, currentJob = null, pollTimer = null;
+
+let ytPlayer = null, ytDuration = 0, ytCurrentId = '';
+function extractYouTubeId(raw) {
+  try {
+    const u = new URL(raw);
+    let id = '';
+    if (u.hostname === 'youtu.be' || u.hostname.endsWith('.youtu.be')) id = u.pathname.split('/').filter(Boolean)[0] || '';
+    else if (u.hostname.includes('youtube.com')) {
+      if (u.pathname === '/watch') id = u.searchParams.get('v') || '';
+      else if (/^\/(shorts|embed|live)\//.test(u.pathname)) id = u.pathname.split('/')[2] || '';
+    }
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : '';
+  } catch (_) { return ''; }
+}
+function updateYtPlan() {
+  $('ytPlanMinutes').textContent = String(minutes);
+  if (ytDuration > 0) {
+    const count = Math.ceil(ytDuration / (minutes * 60));
+    $('ytPlanCount').textContent = String(count);
+    $('ytPlanStatus').textContent = `ভিডিওর দৈর্ঘ্য: ${Math.floor(ytDuration/60)} মিনিট ${Math.floor(ytDuration%60)} সেকেন্ড`;
+  } else {
+    $('ytPlanCount').textContent = 'ভিডিও লোড হচ্ছে…';
+  }
+}
+function showYouTubePreview() {
+  const id = extractYouTubeId($('ytUrl').value.trim());
+  if (!id) {
+    $('ytPreviewCard').hidden = true; ytDuration = 0; ytCurrentId = '';
+    if (ytPlayer && ytPlayer.destroy) { ytPlayer.destroy(); ytPlayer = null; }
+    return;
+  }
+  if (id === ytCurrentId) return;
+  ytCurrentId = id; ytDuration = 0;
+  $('ytPreviewCard').hidden = false;
+  $('ytFrame').src = `https://www.youtube-nocookie.com/embed/${id}?enablejsapi=1&origin=${encodeURIComponent(location.origin)}`;
+  $('ytPlanStatus').textContent = 'ভিডিও লোড হচ্ছে…';
+  $('ytPlanCount').textContent = 'লোড হচ্ছে…';
+  if (window.YT && window.YT.Player) setTimeout(createYtPlayer, 300);
+}
+function createYtPlayer() {
+  if (!ytCurrentId || !window.YT || !window.YT.Player) return;
+  if (ytPlayer && ytPlayer.destroy) { ytPlayer.destroy(); ytPlayer = null; }
+  ytPlayer = new YT.Player('ytFrame', {
+    events: {
+      onReady: e => { ytDuration = e.target.getDuration() || 0; updateYtPlan(); },
+      onStateChange: e => { ytDuration = e.target.getDuration() || ytDuration; updateYtPlan(); }
+    }
+  });
+}
+$('ytUrl').addEventListener('change', showYouTubePreview);
+$('ytUrl').addEventListener('paste', () => setTimeout(showYouTubePreview, 0));
+$('ytUrl').addEventListener('input', () => {
+  if (!$('ytUrl').value.trim()) showYouTubePreview();
+});
+window.onYouTubeIframeAPIReady = createYtPlayer;
+(function loadYouTubeApi(){
+  const s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(s);
+})();
+
+
+document.querySelectorAll('#pills .pill').forEach(p => {
+  p.onclick = () => {
+    document.querySelectorAll('#pills .pill').forEach(x => x.classList.remove('on'));
+    p.classList.add('on'); minutes = parseFloat(p.dataset.min);
+    $('customMin').value = ''; updateYtPlan();
+  };
+});
+$('customMin').oninput = e => {
+  const v = parseFloat(e.target.value);
+  if (v > 0 && v <= 10) { minutes = v; updateYtPlan();
+    document.querySelectorAll('#pills .pill').forEach(x => x.classList.remove('on')); }
+};
+
+function settings(fd) {
+  fd.append('minutes', minutes);
+  fd.append('formats', $('formats').value);
+  fd.append('hflip', $('hflip').checked);
+  fd.append('vflip', $('vflip').checked);
+  fd.append('brightness', $('brightness').value);
+  fd.append('contrast', $('contrast').value);
+  fd.append('saturation', $('saturation').value);
+  fd.append('filter_name', $('filter').value);
+  return fd;
+}
+function showError(el, msg) {
+  el.innerHTML = msg ? `<div class="err">${msg}</div>` : '';
+}
+async function postJob(url, fd) {
+  const r = await fetch(url, {method:'POST', body:fd});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || 'কাজ শুরু করা যায়নি। আবার চেষ্টা করুন।');
+  return data.job_id;
+}
+
+$('makeBtn').onclick = async () => {
+  showError($('topError'), '');
+  const url = $('ytUrl').value.trim();
+  if (!url) return showError($('topError'), 'আগে YouTube লিংক পেস্ট করুন, অথবা ফাইল আপলোড করুন।');
+  if (!$('ownVideo').checked)
+    return showError($('topError'), 'আগে “এটা আমার নিজের ভিডিও” ঘরে টিক দিন।');
+  $('makeBtn').disabled = true;
+  try {
+    const fd = settings(new FormData());
+    fd.append('url', url); fd.append('own_video', 'true');
+    openJob(await postJob('/api/jobs/youtube', fd));
+  } catch (e) { showError($('topError'), e.message); }
+  $('makeBtn').disabled = false;
+};
+
+$('uploadBtn').onclick = () => $('fileInput').click();
+$('fileInput').onchange = async () => {
+  const f = $('fileInput').files[0];
+  if (!f) return;
+  $('preview').src = URL.createObjectURL(f);
+  $('previewHint').textContent = f.name;
+  applyPreview();
+  showError($('topError'), '');
+  $('uploadBtn').disabled = true;
+  $('uploadBtn').textContent = 'আপলোড হচ্ছে…';
+  try {
+    const fd = settings(new FormData());
+    fd.append('file', f);
+    openJob(await postJob('/api/jobs/upload', fd));
+  } catch (e) { showError($('topError'), e.message); }
+  $('uploadBtn').disabled = false;
+  $('uploadBtn').textContent = 'ফাইল আপলোড';
+  $('fileInput').value = '';
+};
+
+/* live preview approximation */
+const FILTER_CSS = {none:'', warm:'sepia(.35) saturate(1.15)',
+  cool:'hue-rotate(12deg) saturate(1.05)', vivid:'saturate(1.45) contrast(1.08)',
+  mono:'grayscale(1)', vintage:'sepia(.55) contrast(.92) brightness(1.05)'};
+function applyPreview() {
+  const b = 1 + parseFloat($('brightness').value);
+  $('bVal').textContent = $('brightness').value;
+  $('cVal').textContent = $('contrast').value;
+  $('sVal').textContent = $('saturation').value;
+  $('preview').style.filter =
+    `brightness(${b}) contrast(${$('contrast').value}) ` +
+    `saturate(${$('saturation').value}) ${FILTER_CSS[$('filter').value]}`;
+  $('preview').style.transform =
+    `scale(${$('hflip').checked ? -1 : 1}, ${$('vflip').checked ? -1 : 1})`;
+}
+['brightness','contrast','saturation','filter','hflip','vflip']
+  .forEach(id => $(id).addEventListener('input', applyPreview));
+applyPreview();
+
+/* job polling — reload resumes via localStorage */
+function openJob(id) {
+  currentJob = id;
+  localStorage.setItem('clipmaster_last_job', id);
+  $('jobCard').hidden = false;
+  clearInterval(pollTimer);
+  poll();
+  pollTimer = setInterval(poll, 1500);
+  $('jobCard').scrollIntoView({behavior:'smooth'});
+}
+async function poll() {
+  if (!currentJob) return;
+  try {
+    const r = await fetch(`/api/jobs/${currentJob}`);
+    if (!r.ok) throw new Error();
+    renderJob(await r.json());
+  } catch (e) { /* connection drop: keep polling */ }
+}
+const fmtMB = b => b ? (b/1048576).toFixed(1) + ' MB' : '';
+const fmtTime = s => { s = Math.round(s||0);
+  return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
+
+function renderJob(job) {
+  $('jobTitle').textContent = job.title || 'কাজ চলছে…';
+  $('jobStage').textContent = job.stage || '';
+  const pct = job.status === 'downloading'
+    ? (job.download_progress || 0) : (job.progress || 0);
+  $('jobBar').style.width = pct + '%';
+  showError($('jobError'), job.status === 'error' ? job.error : '');
+  const doneParts = (job.parts||[]).filter(p => p.status === 'done');
+  $('zipBtn').hidden = doneParts.length === 0;
+  $('zipBtn').onclick = () => downloadWithProgress(
+    `/download-zip/${job.job_id}`, 'সব পার্ট.zip', $('zipBtn'), 'সব পার্ট ZIP ডাউনলোড');
+  $('parts').innerHTML = (job.parts||[]).map(p => {
+    let badge, actions = '';
+    if (p.status === 'done') {
+      badge = '<span class="badge b-done">তৈরি</span>';
+      actions = `<video controls preload="metadata"
+                   src="/download/${job.job_id}/${p.id}"></video>
+                 <div class="row"><button class="btn btn-grad"
+                   onclick="downloadPart('${job.job_id}','${p.id}',this)">
+                   ডাউনলোড</button></div>`;
+    } else if (p.status === 'rendering' || p.status === 'pending') {
+      badge = `<span class="badge b-run">রেন্ডার হচ্ছে… ${p.progress||0}%</span>`;
+    } else {
+      badge = '<span class="badge b-fail">সমস্যা হয়েছে</span>';
+      actions = `<div class="err">${p.error || ''}</div>` +
+        (p.status === 'failed'
+          ? `<div class="row" style="margin-top:10px"><button class="btn btn-soft"
+               onclick="retryPart('${job.job_id}','${p.id}')">আবার render করুন</button></div>`
+          : '');
+    }
+    return `<div class="part"><h4>${escapeHtml(p.name)}</h4>
+      <div class="meta">${p.label} · ${fmtTime(p.start)} → ${fmtTime(p.start+p.duration)}
+      · দৈর্ঘ্য ${fmtTime(p.real_duration || p.duration)} ${fmtMB(p.size_bytes)}</div>
+      ${badge}<div style="margin-top:10px">${actions}</div></div>`;
+  }).join('');
+  if (job.status === 'done' || job.status === 'error') {
+    clearInterval(pollTimer); loadJobList();
+  }
+}
+function escapeHtml(s){ const d=document.createElement('div');
+  d.textContent = s||''; return d.innerHTML; }
+
+async function retryPart(jobId, partId) {
+  const r = await fetch(`/api/jobs/${jobId}/parts/${partId}/retry`,
+                        {method:'POST'});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { showError($('jobError'), data.detail || 'আবার render শুরু করা যায়নি।'); return; }
+  clearInterval(pollTimer); poll(); pollTimer = setInterval(poll, 1500);
+}
+
+/* chunked download: percent on the button + per-chunk retry */
+async function downloadWithProgress(url, filename, btn, label) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  try {
+    const head = await fetch(url, {headers:{Range:'bytes=0-0'}});
+    if (!head.ok && head.status !== 206) {
+      const d = await head.json().catch(() => ({}));
+      throw new Error(d.error || d.detail || 'ডাউনলোড করা যাচ্ছে না।');
+    }
+    const cr = head.headers.get('Content-Range') || '';
+    const total = parseInt((cr.split('/')[1] || '0'), 10);
+    const chunks = []; const CHUNK = 4 * 1024 * 1024; let got = 0;
+    if (!total) {  // server gave no range info: plain download
+      const blob = await (await fetch(url)).blob();
+      return saveBlob(blob, filename);
+    }
+    while (got < total) {
+      const end = Math.min(total - 1, got + CHUNK - 1);
+      let buf = null, lastErr = null;
+      for (let attempt = 0; attempt < 5 && !buf; attempt++) {
+        try {
+          const r = await fetch(url, {headers:{Range:`bytes=${got}-${end}`}});
+          if (!r.ok && r.status !== 206) throw new Error('HTTP ' + r.status);
+          buf = await r.arrayBuffer();
+          if (buf.byteLength === 0) throw new Error('empty chunk');
+        } catch (e) { lastErr = e; await new Promise(s => setTimeout(s, 800)); }
+      }
+      if (!buf) throw lastErr || new Error('connection');
+      chunks.push(buf); got += buf.byteLength;
+      btn.textContent = `ডাউনলোড হচ্ছে… ${Math.round(got/total*100)}%`;
+    }
+    saveBlob(new Blob(chunks), filename);
+  } catch (e) {
+    showError($('jobError'), 'ডাউনলোড মাঝপথে বন্ধ হয়ে গেছে (' + e.message +
+              ')। আবার ডাউনলোড চাপ দিন।');
+  }
+  btn.disabled = false; btn.textContent = label || old;
+}
+function saveBlob(blob, filename) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+function downloadPart(jobId, partId, btn) {
+  const name = btn.closest('.part').querySelector('h4').textContent;
+  downloadWithProgress(`/download/${jobId}/${partId}`, name, btn, 'ডাউনলোড');
+}
+
+async function loadJobList() {
+  try {
+    const {jobs} = await (await fetch('/api/jobs?limit=10')).json();
+    $('jobList').innerHTML = jobs.length ? jobs.map(j =>
+      `<div class="jobitem" onclick="openJob('${j.job_id}')">
+         <span>${escapeHtml(j.title)}</span>
+         <span class="hint">${j.stage || j.status} · ${(j.parts||[]).filter(p=>p.status==='done').length}/${(j.parts||[]).length} পার্ট</span>
+       </div>`).join('')
+      : '<p class="hint">এখনো কোনো কাজ হয়নি।</p>';
+  } catch (e) { $('jobList').innerHTML = '<p class="hint">তালিকা আনা যায়নি।</p>'; }
+}
+loadJobList();
+const last = localStorage.getItem('clipmaster_last_job');
+if (last) openJob(last);
+</script>
+</body>
+</html>
