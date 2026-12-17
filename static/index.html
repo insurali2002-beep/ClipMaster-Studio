@@ -195,6 +195,10 @@
     <div class="bar"><div id="jobBar"></div></div>
     <div id="jobError"></div>
     <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap">
+      <button class="btn btn-grad" id="startBtn" hidden>▶ Start Processing</button>
+      <button class="btn btn-soft" id="pauseBtn" hidden>Ⅱ Pause</button>
+      <button class="btn btn-soft" id="resumeBtn" hidden>▶ Resume</button>
+      <button class="btn btn-soft" id="cancelBtn" hidden>■ Stop / Cancel</button>
       <button class="btn btn-black" id="zipBtn" hidden>সব পার্ট ZIP ডাউনলোড</button>
     </div>
     <div class="parts" id="parts"></div>
@@ -332,7 +336,8 @@ $('fileInput').onchange = async () => {
   $('uploadBtn').disabled = true;
   $('uploadBtn').textContent = 'আপলোড হচ্ছে…';
   try {
-    const fd = settings(new FormData());
+    // Upload only. Output settings are captured later when Start is pressed.
+    const fd = new FormData();
     fd.append('file', f);
     openJob(await postJob('/api/jobs/upload', fd));
   } catch (e) { showError($('topError'), e.message); }
@@ -389,6 +394,12 @@ function renderJob(job) {
     ? (job.download_progress || 0) : (job.progress || 0);
   $('jobBar').style.width = pct + '%';
   showError($('jobError'), job.status === 'error' ? job.error : '');
+  const isReady = job.status === 'ready';
+  const isRunning = ['processing','preparing','downloading'].includes(job.status);
+  $('startBtn').hidden = !isReady;
+  $('pauseBtn').hidden = job.status !== 'processing';
+  $('resumeBtn').hidden = job.status !== 'paused';
+  $('cancelBtn').hidden = !(isReady || isRunning || job.status === 'paused');
   const doneParts = (job.parts||[]).filter(p => p.status === 'done');
   $('zipBtn').hidden = doneParts.length === 0;
   $('zipBtn').onclick = () => downloadWithProgress(
@@ -404,6 +415,9 @@ function renderJob(job) {
                    ডাউনলোড</button></div>`;
     } else if (p.status === 'rendering' || p.status === 'pending') {
       badge = `<span class="badge b-run">রেন্ডার হচ্ছে… ${p.progress||0}%</span>`;
+    } else if (p.status === 'cancelled' || job.status === 'cancelled') {
+      badge = '<span class="badge b-fail">বন্ধ করা হয়েছে</span>';
+      actions = `<div class="hint">${p.error || 'কাজটি Cancel করা হয়েছে।'}</div>`;
     } else {
       badge = '<span class="badge b-fail">সমস্যা হয়েছে</span>';
       actions = `<div class="err">${p.error || ''}</div>` +
@@ -417,12 +431,37 @@ function renderJob(job) {
       · দৈর্ঘ্য ${fmtTime(p.real_duration || p.duration)} ${fmtMB(p.size_bytes)}</div>
       ${badge}<div style="margin-top:10px">${actions}</div></div>`;
   }).join('');
-  if (job.status === 'done' || job.status === 'error') {
+  if (['done','error','cancelled'].includes(job.status)) {
     clearInterval(pollTimer); loadJobList();
   }
 }
 function escapeHtml(s){ const d=document.createElement('div');
   d.textContent = s||''; return d.innerHTML; }
+
+async function jobControl(action) {
+  if (!currentJob) return;
+  const buttons = ['startBtn','pauseBtn','resumeBtn','cancelBtn'];
+  buttons.forEach(id => $(id).disabled = true);
+  try {
+    let body = new FormData();
+    let url = `/api/jobs/${currentJob}/${action}`;
+    if (action === 'start') body = settings(body);
+    const r = await fetch(url, {method:'POST', body});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || 'কাজটি করা যায়নি।');
+    await poll();
+  } catch (e) {
+    showError($('jobError'), e.message);
+  } finally {
+    buttons.forEach(id => $(id).disabled = false);
+  }
+}
+$('startBtn').onclick = () => jobControl('start');
+$('pauseBtn').onclick = () => jobControl('pause');
+$('resumeBtn').onclick = () => jobControl('resume');
+$('cancelBtn').onclick = () => {
+  if (confirm('এই ভিডিওর প্রসেসিং বন্ধ করতে চান?')) jobControl('cancel');
+};
 
 async function retryPart(jobId, partId) {
   const r = await fetch(`/api/jobs/${jobId}/parts/${partId}/retry`,

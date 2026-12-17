@@ -125,3 +125,14 @@ python tests/test_unit.py     # unit test
 ```
 
 End-to-end টেস্টের ফলাফল `TEST_REPORT.md`-তে আছে।
+
+
+## v3.1 — Upload-first processing controls
+
+For uploaded files, the workflow is now deliberately two-stage:
+1. Upload the source file. The server stores it and marks the job `ready`.
+2. Choose output format and editing settings in the page, then press **Start Processing**. The settings are submitted at Start time, so changing the format after upload is respected.
+
+The job panel includes Pause, Resume, and Stop/Cancel controls. Pause/Resume use Linux process signals and are supported on the Render Linux service; on Windows-hosted deployments the API reports that pause/resume is unsupported. Stop/Cancel terminates active FFmpeg processes and marks queued parts as cancelled.
+
+The upload API no longer begins rendering automatically. Existing YouTube job behavior remains separate; YouTube downloading may fail due to platform-side restrictions or extractor changes. Use client-provided original files or an authorized direct media source when YouTube download is unavailable.

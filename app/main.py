@@ -71,12 +71,13 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s clipmaster: %(message)s")
 log = logging.getLogger("clipmaster")
 
-app = FastAPI(title="ClipMaster Studio API", version="3.0.0")
+app = FastAPI(title="ClipMaster Studio API", version="3.1.0")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 _lock = threading.RLock()
 _jobs: dict = {}
 _active_renders: set = set()          # (job_id, part_id) currently rendering
+_active_processes: dict = {}          # (job_id, part_id) -> FFmpeg Popen
 _render_pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_RENDERS,
                                   thread_name_prefix="render")
 _download_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="download")
@@ -363,7 +364,7 @@ def reconcile(job: dict):
                                   "(মেয়াদ শেষ বা সার্ভার রিস্টার্ট)। "
                                   "ভিডিওটি আবার দিয়ে নতুন করে বানান।")
                 changed = True
-    if job.get("parts"):
+    if job.get("parts") and job.get("status") != "cancelled":
         statuses = [p["status"] for p in job["parts"]]
         if all(s == "done" for s in statuses):
             if job.get("status") != "done":
@@ -475,6 +476,8 @@ def start_renders(job_id: str):
 def _render_part(job_id: str, part_id: str):
     try:
         job = load_job(job_id)
+        if not job or job.get("status") == "cancelled":
+            return
         part = next(p for p in job["parts"] if p["id"] == part_id)
         settings = job["settings"]
         info = job["source_info"]
@@ -508,6 +511,8 @@ def _render_part(job_id: str, part_id: str):
 
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
+        with _lock:
+            _active_processes[(job_id, part_id)] = proc
         deadline = time.time() + RENDER_TIMEOUT_SEC
         last_save = 0.0
         timed_out = False
@@ -526,6 +531,10 @@ def _render_part(job_id: str, part_id: str):
                     save_job(job_id)
                     last_save = time.time()
         proc.wait(timeout=60)
+        latest = load_job(job_id)
+        if latest and latest.get("status") == "cancelled":
+            tmp.unlink(missing_ok=True)
+            return
         if timed_out:
             tmp.unlink(missing_ok=True)
             raise RuntimeError(
@@ -553,12 +562,17 @@ def _render_part(job_id: str, part_id: str):
         try:
             job = load_job(job_id)
             part = next(p for p in job["parts"] if p["id"] == part_id)
-            part.update(status="failed", progress=0, error=str(e)[:300])
+            if job.get("status") == "cancelled":
+                part.update(status="cancelled", progress=0,
+                            error="ব্যবহারকারী কাজটি বন্ধ করেছেন।")
+            else:
+                part.update(status="failed", progress=0, error=str(e)[:300])
         except Exception:
             pass
     finally:
         with _lock:
             _active_renders.discard((job_id, part_id))
+            _active_processes.pop((job_id, part_id), None)
         job = load_job(job_id)
         if job is not None:
             _update_overall_progress(job)
@@ -595,6 +609,8 @@ def prepare_and_render(job_id: str):
     """Probe the source, plan parts, start background renders."""
     job = load_job(job_id)
     try:
+        if job.get("status") == "cancelled":
+            return
         info = probe(Path(job["source_path"]))
         if info["duration"] <= 0:
             raise RuntimeError("ভিডিওর দৈর্ঘ্য পড়া যাচ্ছে না।")
@@ -602,6 +618,8 @@ def prepare_and_render(job_id: str):
         if job.get("source_type") == "upload" and not job.get("title_locked"):
             job["title"] = job.get("title") or info["title"]
         plan_parts(job, info)
+        if job.get("status") == "cancelled":
+            return
         job.update(status="processing", progress=0, stage="রেন্ডার শুরু হচ্ছে…")
         save_job(job_id)
         start_renders(job_id)
@@ -824,10 +842,92 @@ async def create_upload_job(
     if written == 0:
         source.unlink(missing_ok=True)
         raise HTTPException(400, "আপলোড করা ফাইলটি খালি।")
-    update_job(job_id, source_path=str(source),
-               stage="আপলোড সম্পন্ন, ক্লিপ বানানো শুরু হচ্ছে…")
+    update_job(job_id, source_path=str(source), status="ready",
+               settings=None, stage="আপলোড সম্পন্ন। সেটিংস বেছে Start Processing চাপুন।")
+    return {"job_id": job_id, "status": "ready"}
+
+
+@app.post("/api/jobs/{job_id}/start")
+def start_upload_job(
+        job_id: str, minutes: float = Form(10), formats: str = Form("both"),
+        hflip: bool = Form(False), vflip: bool = Form(False),
+        brightness: float = Form(0), contrast: float = Form(1),
+        saturation: float = Form(1), filter_name: str = Form("none")):
+    job = _get_job_or_404(job_id)
+    if job.get("source_type") != "upload":
+        raise HTTPException(400, "এই Start control শুধু আপলোড করা ভিডিওর জন্য।")
+    if job.get("status") != "ready":
+        raise HTTPException(409, "এই কাজটি এখন Start করার অবস্থায় নেই।")
+    source = Path(job.get("source_path") or "")
+    if not source.exists():
+        raise HTTPException(410, "আপলোড করা ভিডিওটি আর সার্ভারে নেই। আবার Upload করুন।")
+    settings = _settings_from_form(minutes, formats, hflip, vflip,
+                                   brightness, contrast, saturation, filter_name)
+    update_job(job_id, settings=settings, status="preparing",
+               stage="সেটিংস সংরক্ষিত। ভিডিও প্রস্তুত হচ্ছে…", error=None)
     _download_pool.submit(prepare_and_render, job_id)
-    return {"job_id": job_id, "status": "queued"}
+    return {"ok": True, "status": "preparing"}
+
+
+@app.post("/api/jobs/{job_id}/pause")
+def pause_job(job_id: str):
+    job = _get_job_or_404(job_id)
+    if job.get("status") not in ("processing", "preparing"):
+        raise HTTPException(409, "এই কাজটি Pause করা যাচ্ছে না।")
+    if os.name == "nt":
+        raise HTTPException(501, "এই সার্ভারে Pause সমর্থিত নয়। Stop/Cancel ব্যবহার করুন।")
+    paused = 0
+    for key, proc in list(_active_processes.items()):
+        if key[0] == job_id and proc.poll() is None:
+            try:
+                proc.send_signal(19)  # SIGSTOP on Linux
+                paused += 1
+            except Exception:
+                pass
+    if paused:
+        update_job(job_id, status="paused", stage="প্রসেসিং Pause করা হয়েছে। Resume চাপুন।")
+        return {"ok": True, "status": "paused"}
+    raise HTTPException(409, "এখন Pause করার মতো কোনো FFmpeg কাজ চলছে না।")
+
+
+@app.post("/api/jobs/{job_id}/resume")
+def resume_job(job_id: str):
+    job = _get_job_or_404(job_id)
+    if job.get("status") != "paused":
+        raise HTTPException(409, "এই কাজটি Pause অবস্থায় নেই।")
+    if os.name == "nt":
+        raise HTTPException(501, "এই সার্ভারে Resume সমর্থিত নয়।")
+    resumed = 0
+    for key, proc in list(_active_processes.items()):
+        if key[0] == job_id and proc.poll() is None:
+            try:
+                proc.send_signal(18)  # SIGCONT on Linux
+                resumed += 1
+            except Exception:
+                pass
+    update_job(job_id, status="processing",
+               stage="আবার প্রসেসিং শুরু হয়েছে।")
+    return {"ok": True, "status": "processing", "resumed": resumed}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_job(job_id: str):
+    job = _get_job_or_404(job_id)
+    if job.get("status") in ("done", "error", "cancelled"):
+        raise HTTPException(409, "এই কাজটি ইতিমধ্যে শেষ হয়েছে বা বন্ধ আছে।")
+    update_job(job_id, status="cancelled", stage="কাজটি Cancel করা হয়েছে।")
+    for part in job.get("parts", []):
+        if part.get("status") in ("pending", "rendering"):
+            part.update(status="cancelled", progress=0,
+                        error="ব্যবহারকারী কাজটি বন্ধ করেছেন।")
+    for key, proc in list(_active_processes.items()):
+        if key[0] == job_id and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+    save_job(job_id)
+    return {"ok": True, "status": "cancelled"}
 
 
 @app.post("/api/jobs/youtube")
