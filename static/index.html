@@ -136,6 +136,7 @@
   @media(max-width:650px){.wrap{padding:14px 12px 48px}.hero{padding:25px 18px}.linkbox{flex-basis:100%;border-radius:14px}.linkbox .btn{padding:10px 12px}.card{padding:17px}.header nav{margin-left:0}}
 
 </style>
+<style>.site-credit{max-width:1180px;margin:34px auto 0;padding:18px 8px 8px;border-top:1px solid #e5e9f1;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:#7b8495;font-size:13px}.site-credit strong{color:#5146b9;font-weight:700}@media(max-width:560px){.site-credit{justify-content:center;text-align:center;flex-direction:column}}</style>
 </head>
 <body>
 <div class="wrap">
@@ -615,5 +616,6 @@ const requestedJob = new URLSearchParams(location.search).get('job');
 const last = requestedJob || localStorage.getItem('clipmaster_last_job');
 if (last && /^[a-f0-9]{12}$/.test(last)) openJob(last);
 </script>
+<footer class="site-credit"><span>© 2026 ClipMaster Studio</span><span>Created with care by <strong>Insur Ali</strong></span></footer>
 </body>
 </html>
