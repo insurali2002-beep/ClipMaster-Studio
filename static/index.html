@@ -97,6 +97,7 @@
     <div>
       <h1>ClipMaster Studio</h1>
       <p>নিজের লং ভিডিও → সর্বোচ্চ ১০ মিনিটের পার্ট</p>
+      <p><a href="/history">ভিডিও History</a>　<button id="logoutBtn" class="btn btn-soft" type="button">Logout</button></p>
     </div>
     <nav style="margin-left:auto;display:flex;gap:12px;align-items:center"><a href="/history">History</a><button id="logoutBtn" class="btn btn-soft" style="padding:7px 13px">Logout</button></nav>
   </header>
@@ -437,7 +438,7 @@ function renderJob(job) {
     if (p.status === 'done') {
       badge = '<span class="badge b-done">তৈরি</span>';
       actions = `<video controls preload="metadata"
-                   src="/download/${job.job_id}/${p.id}"></video>
+                   data-auth-src="/download/${job.job_id}/${p.id}"></video>
                  <div class="row"><button class="btn btn-grad"
                    onclick="downloadPart('${job.job_id}','${p.id}',this)">
                    ডাউনলোড</button></div>`;
@@ -459,6 +460,9 @@ function renderJob(job) {
       · দৈর্ঘ্য ${fmtTime(p.real_duration || p.duration)} ${fmtMB(p.size_bytes)}</div>
       ${badge}<div style="margin-top:10px">${actions}</div></div>`;
   }).join('');
+  document.querySelectorAll('#parts video[data-auth-src]').forEach(async video => {
+    try { const r = await fetch(video.dataset.authSrc); if (r.ok) video.src = URL.createObjectURL(await r.blob()); } catch (_) {}
+  });
   if (['done','error','cancelled'].includes(job.status)) {
     clearInterval(pollTimer); loadJobList();
   }
