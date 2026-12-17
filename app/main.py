@@ -86,7 +86,7 @@ _download_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="download"
 @app.middleware("http")
 async def security_headers(request, call_next):
     path = request.url.path
-    public_paths = {"/login", "/register", "/auth.html", "/api/health", "/api/config"}
+    public_paths = {"/", "/login", "/register", "/history", "/auth.html", "/api/health", "/api/config"}
     if not path.startswith("/static/") and path not in public_paths:
         auth = request.headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
