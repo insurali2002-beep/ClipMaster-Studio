@@ -9,7 +9,7 @@
   body { margin:0; font-family: system-ui, "Noto Sans Bengali", sans-serif;
          background:#fff; color:#1c1c28; font-size:17px; line-height:1.5; }
   .wrap { max-width: 980px; margin: 0 auto; padding: 18px 14px 60px; }
-  header { display:flex; align-items:center; gap:10px; padding:6px 2px 14px; }
+  header { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:6px 2px 14px; }\n  header > div:not(.logo) { flex:1 1 240px; min-width:0; }\n  header nav { margin-left:auto; display:flex; gap:12px; align-items:center; flex:0 0 auto; }
   .logo { width:42px; height:42px; border-radius:12px; flex:0 0 auto;
           background:linear-gradient(135deg,#7c3aed,#ec4899);
           display:flex; align-items:center; justify-content:center;
@@ -99,7 +99,7 @@
       <p>নিজের লং ভিডিও → সর্বোচ্চ ১০ মিনিটের পার্ট</p>
       <p><a href="/history">ভিডিও History</a>　<button id="logoutBtn" class="btn btn-soft" type="button">Logout</button></p>
     </div>
-    <nav style="margin-left:auto;display:flex;gap:12px;align-items:center"><a href="/history">History</a><button id="logoutBtn" class="btn btn-soft" style="padding:7px 13px">Logout</button></nav>
+    <nav aria-label="Account navigation"><a href="/history">ভিডিও History</a><button id="logoutBtn" class="btn btn-soft" type="button" style="padding:7px 13px">Logout</button></nav>
   </header>
 
   <section class="hero">
