@@ -1,7 +1,15 @@
 <!doctype html>
 <html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ClipMaster Studio — Login / Register</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#fce7f3,#dbeafe,#fef3c7);font-family:system-ui,'Noto Sans Bengali',sans-serif;color:#222}main{width:min(440px,92vw);background:#fff;padding:30px;border-radius:22px;box-shadow:0 12px 45px #0001}h1{margin:0 0 5px}p{color:#666}label{display:block;margin:14px 0 6px}input{width:100%;padding:13px;border:1px solid #ddd;border-radius:10px;font-size:16px}button{width:100%;padding:13px;margin-top:14px;border:0;border-radius:11px;background:#7c3aed;color:white;font-weight:700;font-size:16px;cursor:pointer}.google{background:#202124}.switch{text-align:center;margin-top:18px}.switch a{color:#6d28d9}.error{color:#b91c1c;white-space:pre-wrap}</style></head><body><main><h1>▶ ClipMaster Studio</h1><p id="subtitle">আপনার অ্যাকাউন্টে লগইন করুন</p>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:linear-gradient(135deg,#fce7f3,#dbeafe,#fef3c7);font-family:system-ui,'Noto Sans Bengali',sans-serif;color:#222}main{width:min(440px,92vw);background:#fff;padding:30px;border-radius:22px;box-shadow:0 12px 45px #0001}h1{margin:0 0 5px}p{color:#666}label{display:block;margin:14px 0 6px}input{width:100%;padding:13px;border:1px solid #ddd;border-radius:10px;font-size:16px}button{width:100%;padding:13px;margin-top:14px;border:0;border-radius:11px;background:#7c3aed;color:white;font-weight:700;font-size:16px;cursor:pointer}.google{background:#202124}.switch{text-align:center;margin-top:18px}.switch a{color:#6d28d9}.error{color:#b91c1c;white-space:pre-wrap}
+main{width:min(460px,92vw);padding:36px;border:1px solid #e7e9f2;border-radius:22px;box-shadow:0 20px 60px #17203318}
+body{background:radial-gradient(circle at 12% 15%,#e9e7ff 0,transparent 32%),radial-gradient(circle at 88% 85%,#e2edff 0,transparent 34%),#f5f6fb;color:#172033}
+h1{font-size:26px;letter-spacing:-.5px}p{line-height:1.6}label{font-size:14px;font-weight:650;color:#344054}
+input{border:1px solid #d0d5dd;border-radius:11px;padding:14px;font-size:15px;outline:none}
+input:focus{border-color:#7568e8;box-shadow:0 0 0 3px #7568e822}
+button{border-radius:11px;padding:14px;font-size:15px;background:linear-gradient(110deg,#6559dc,#8b5cf6)}
+.google{background:#172033}.switch a{font-weight:650}.error{font-size:14px}
+</style></head><body><main><h1>▶ ClipMaster Studio</h1><p id="subtitle">আপনার অ্যাকাউন্টে লগইন করুন</p>
 <form id="form"><label>Email</label><input id="email" type="email" required autocomplete="email"><label>Password</label><input id="password" type="password" minlength="6" required autocomplete="current-password"><button id="submit">Login</button></form>
 <button class="google" id="google" type="button">Continue with Google</button><div class="switch"><span id="switchText">নতুন অ্যাকাউন্ট?</span> <a href="/register" id="switchLink">Register</a></div><p class="error" id="msg"></p></main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script>
