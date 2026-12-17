@@ -98,6 +98,7 @@
       <h1>ClipMaster Studio</h1>
       <p>নিজের লং ভিডিও → সর্বোচ্চ ১০ মিনিটের পার্ট</p>
     </div>
+    <nav style="margin-left:auto;display:flex;gap:12px;align-items:center"><a href="/history">History</a><button id="logoutBtn" class="btn btn-soft" style="padding:7px 13px">Logout</button></nav>
   </header>
 
   <section class="hero">
@@ -211,6 +212,33 @@
   </section>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// Authenticate each existing API request without changing the video editor logic.
+window.__rawFetch = window.fetch.bind(window);
+window.__authReady = (async () => {
+  const cfg = await (await window.__rawFetch('/api/config')).json();
+  if (!cfg.supabase_url || !cfg.supabase_anon_key || !window.supabase) { location.replace('/login'); return null; }
+  const client = window.supabase.createClient(cfg.supabase_url, cfg.supabase_anon_key);
+  const { data } = await client.auth.getSession();
+  if (!data.session) { location.replace('/login'); return null; }
+  window.clipmasterAuth = client;
+  return client;
+})();
+window.fetch = async (input, init = {}) => {
+  if (String(input).includes('/api/config')) return window.__rawFetch(input, init);
+  const client = await window.__authReady;
+  if (!client) throw new Error('লগইন করুন।');
+  const { data } = await client.auth.getSession();
+  const headers = new Headers(init.headers || {});
+  if (data.session?.access_token) headers.set('Authorization', 'Bearer ' + data.session.access_token);
+  return window.__rawFetch(input, { ...init, headers });
+};
+document.addEventListener('DOMContentLoaded', () => {
+  const b = document.getElementById('logoutBtn');
+  if (b) b.onclick = async () => { const c = await window.__authReady; if (c) await c.auth.signOut(); location.replace('/login'); };
+});
+</script>
 <script>
 const $ = id => document.getElementById(id);
 let minutes = 10, currentJob = null, pollTimer = null;
@@ -533,8 +561,9 @@ async function loadJobList() {
   } catch (e) { $('jobList').innerHTML = '<p class="hint">তালিকা আনা যায়নি।</p>'; }
 }
 loadJobList();
-const last = localStorage.getItem('clipmaster_last_job');
-if (last) openJob(last);
+const requestedJob = new URLSearchParams(location.search).get('job');
+const last = requestedJob || localStorage.getItem('clipmaster_last_job');
+if (last && /^[a-f0-9]{12}$/.test(last)) openJob(last);
 </script>
 </body>
 </html>
