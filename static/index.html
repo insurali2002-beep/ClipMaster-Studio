@@ -88,6 +88,53 @@
   @media(max-width:650px){ .yt-preview-grid{grid-template-columns:1fr;} }
 
   @media (max-width:560px){ .linkbox{flex-basis:100%} .btn-black{width:100%} }
+ 
+  /* ClipMaster Studio premium UI refresh */
+  :root{color-scheme:light;--ink:#172033;--muted:#667085;--line:#e6eaf0;--brand:#635bdb;--brand2:#8b5cf6;--surface:#fff;--soft:#f5f7fb}
+  body{background:#f4f6fb;color:var(--ink);font-family:Inter,system-ui,"Noto Sans Bengali",sans-serif;font-size:15px;line-height:1.55}
+  .wrap{max-width:1180px;padding:28px 24px 72px}
+  header{background:#fff;border:1px solid var(--line);border-radius:18px;padding:14px 20px;margin-bottom:24px;box-shadow:0 5px 22px rgba(16,24,40,.045);flex-wrap:wrap}
+  header h1{font-size:21px;letter-spacing:-.4px;color:#182230}
+  header p{font-size:13px;color:var(--muted)}
+  header>div:not(.logo){flex:1 1 240px;min-width:0}
+  header nav{margin-left:auto;display:flex;align-items:center;gap:12px;flex:0 0 auto}
+  header nav a,.wrap a{color:var(--brand);font-weight:600;text-decoration:none}
+  header nav a:hover,.wrap a:hover{text-decoration:underline}
+  .logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#5548d9,#9475f4);box-shadow:0 6px 14px #635bdb35}
+  .hero{background:linear-gradient(125deg,#25234f,#433a87 58%,#6254b9);color:#fff;border-radius:22px;padding:34px 30px 28px;text-align:left;box-shadow:0 14px 34px rgba(49,46,129,.18)}
+  .hero h2{font-size:clamp(24px,3.3vw,34px);font-weight:750;letter-spacing:-.6px;margin:0 0 24px;color:#fff}
+  .linkrow{justify-content:flex-start;gap:10px}
+  .linkbox{background:#fff;border:1px solid #d9dded;border-radius:14px;padding:6px 7px 6px 15px;max-width:720px;box-shadow:0 3px 12px #1111}
+  .linkbox input{font-size:15px;color:#202939}
+  .btn{font-size:14px;border-radius:11px;padding:12px 18px;transition:transform .15s,box-shadow .15s}
+  .btn:hover{transform:translateY(-1px);box-shadow:0 5px 14px #1112}
+  .btn-grad{background:linear-gradient(110deg,#7765ed,#a14ee8)}
+  .btn-black{background:#101828}
+  .btn-soft,.pill{background:#f1f0ff;color:#5146b9;border:1px solid #e0ddff}
+  .own{justify-content:flex-start;margin:16px 0 0;color:#f4f2ff;font-size:14px}
+  .pills{justify-content:flex-start;margin-top:17px}
+  .pill{font-size:14px;padding:8px 16px;border-width:1px}
+  .pill.on{background:#fff;color:#4035a2;border-color:#fff}
+  .card{border:1px solid var(--line);border-radius:18px;padding:24px;margin-top:18px;box-shadow:0 5px 22px rgba(16,24,40,.04);background:#fff}
+  .card h3{font-size:19px;color:#202a3b;margin-bottom:18px}
+  .grid{gap:20px}
+  label.lbl{font-size:14px;color:#344054}
+  select,.num{border:1px solid #d0d5dd;border-radius:10px;padding:12px;font-size:14px;color:#263244}
+  input[type=range]{accent-color:var(--brand)}
+  .checkrow label{font-size:14px;color:#344054}
+  #preview{border-radius:14px;box-shadow:0 8px 24px #10182818}
+  .hint{color:var(--muted)}
+  .bar{height:10px;background:#edf0f5}
+  .bar>div{background:linear-gradient(90deg,#6457dc,#a35bea)}
+  .parts{gap:14px}
+  .part{border:1px solid var(--line);border-radius:14px;padding:16px;background:#fcfcff}
+  .part video{border-radius:12px}
+  .jobitem{padding:14px 4px;border-bottom-color:#edf0f4}
+  .plan-box{background:#f8f9ff;border:1px solid #e5e7f5;border-radius:14px}
+  .yt-frame{border-radius:14px}
+  .err{border-radius:12px}
+  @media(max-width:650px){.wrap{padding:14px 12px 48px}.hero{padding:25px 18px}.linkbox{flex-basis:100%;border-radius:14px}.linkbox .btn{padding:10px 12px}.card{padding:17px}.header nav{margin-left:0}}
+
 </style>
 </head>
 <body>
@@ -97,9 +144,8 @@
     <div>
       <h1>ClipMaster Studio</h1>
       <p>নিজের লং ভিডিও → সর্বোচ্চ ১০ মিনিটের পার্ট</p>
-      <p><a href="/history">ভিডিও History</a>　<button id="logoutBtn" class="btn btn-soft" type="button">Logout</button></p>
     </div>
-    <nav style="margin-left:auto;display:flex;gap:12px;align-items:center"><a href="/history">History</a><button id="logoutBtn" class="btn btn-soft" style="padding:7px 13px">Logout</button></nav>
+    <nav aria-label="Account navigation"><a href="/history">ভিডিও History</a><button id="logoutBtn" class="btn btn-soft" type="button">Logout</button></nav>
   </header>
 
   <section class="hero">
