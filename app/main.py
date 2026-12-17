@@ -44,7 +44,7 @@ from fractions import Fraction
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -85,11 +85,40 @@ _download_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="download"
 
 @app.middleware("http")
 async def security_headers(request, call_next):
-    resp = await call_next(request)
-    resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
-    resp.headers["Referrer-Policy"] = "no-referrer"
-    return resp
+    path = request.url.path
+    public_paths = {"/login", "/register", "/auth.html", "/api/health", "/api/config"}
+    if not path.startswith("/static/") and path not in public_paths:
+        auth = request.headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        base = os.environ.get("SUPABASE_URL", "").rstrip("/")
+        key = os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
+        if not token or not base or not key:
+            if path in ("/", "/history"):
+                from fastapi.responses import RedirectResponse
+                return RedirectResponse("/login", status_code=302)
+            return JSONResponse({"detail": "লগইন করুন।"}, status_code=401)
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=10) as client:
+                res = await client.get(base + "/auth/v1/user", headers={"apikey": key, "Authorization": "Bearer " + token})
+            user = res.json() if res.status_code == 200 else {}
+            if not user.get("id"): raise ValueError("invalid session")
+        except Exception:
+            if path in ("/", "/history"):
+                from fastapi.responses import RedirectResponse
+                return RedirectResponse("/login", status_code=302)
+            return JSONResponse({"detail": "সেশন শেষ হয়েছে। আবার লগইন করুন।"}, status_code=401)
+        request.state.user = user
+        match = re.search(r"/(?:api/jobs|download|download-zip)/([a-f0-9]{12})(?:/|$)", path)
+        if match:
+            job = load_job(match.group(1))
+            if not job or job.get("user_id") != user["id"]:
+                return JSONResponse({"detail": "এই কাজটি পাওয়া যায়নি।"}, status_code=404)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 # ---------------------------------------------------------------- helpers
@@ -745,6 +774,23 @@ def home():
     return FileResponse(ROOT / "static" / "index.html")
 
 
+@app.get("/login")
+@app.get("/register")
+def auth_page():
+    return FileResponse(ROOT / "static" / "auth.html")
+
+
+@app.get("/history")
+def history_page():
+    return FileResponse(ROOT / "static" / "history.html")
+
+
+@app.get("/api/config")
+def public_config():
+    return {"supabase_url": os.environ.get("SUPABASE_URL", ""),
+            "supabase_anon_key": os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")}
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "version": "3.0.0"}
@@ -783,9 +829,9 @@ def _settings_from_form(minutes, formats, hflip, vflip,
     return s
 
 
-def _new_job(source_type: str, title: str, settings: dict) -> dict:
+def _new_job(source_type: str, title: str, settings: dict, user_id: str) -> dict:
     job_id = uuid.uuid4().hex[:12]
-    job = {"job_id": job_id, "created_at": time.time(),
+    job = {"job_id": job_id, "user_id": user_id, "created_at": time.time(),
            "updated_at": time.time(), "source_type": source_type,
            "title": title, "title_locked": False, "channel": None,
            "status": "queued", "stage": "অপেক্ষা করছে…",
@@ -808,7 +854,7 @@ def _check_extension(filename: str) -> str:
 
 @app.post("/api/jobs/upload")
 async def create_upload_job(
-        file: UploadFile = File(...), minutes: float = Form(10),
+        request: Request, file: UploadFile = File(...), minutes: float = Form(10),
         formats: str = Form("both"), hflip: bool = Form(False),
         vflip: bool = Form(False), brightness: float = Form(0),
         contrast: float = Form(1), saturation: float = Form(1),
@@ -818,7 +864,7 @@ async def create_upload_job(
                                    filter_name)
     suffix = _check_extension(file.filename or "")
     title = sanitize_title(Path(file.filename or "video").stem)
-    job = _new_job("upload", title, settings)
+    job = _new_job("upload", title, settings, request.state.user["id"])
     job_id = job["job_id"]
     source = UPLOADS / f"{job_id}{suffix}"
     max_bytes = MAX_UPLOAD_MB * 1024 * 1024
@@ -849,7 +895,7 @@ async def create_upload_job(
 
 @app.post("/api/jobs/{job_id}/start")
 def start_upload_job(
-        job_id: str, minutes: float = Form(10), formats: str = Form("both"),
+        request: Request, job_id: str, minutes: float = Form(10), formats: str = Form("both"),
         hflip: bool = Form(False), vflip: bool = Form(False),
         brightness: float = Form(0), contrast: float = Form(1),
         saturation: float = Form(1), filter_name: str = Form("none")):
@@ -870,7 +916,7 @@ def start_upload_job(
 
 
 @app.post("/api/jobs/{job_id}/pause")
-def pause_job(job_id: str):
+def pause_job(request: Request, job_id: str):
     job = _get_job_or_404(job_id)
     if job.get("status") not in ("processing", "preparing"):
         raise HTTPException(409, "এই কাজটি Pause করা যাচ্ছে না।")
@@ -891,7 +937,7 @@ def pause_job(job_id: str):
 
 
 @app.post("/api/jobs/{job_id}/resume")
-def resume_job(job_id: str):
+def resume_job(request: Request, job_id: str):
     job = _get_job_or_404(job_id)
     if job.get("status") != "paused":
         raise HTTPException(409, "এই কাজটি Pause অবস্থায় নেই।")
@@ -911,7 +957,7 @@ def resume_job(job_id: str):
 
 
 @app.post("/api/jobs/{job_id}/cancel")
-def cancel_job(job_id: str):
+def cancel_job(request: Request, job_id: str):
     job = _get_job_or_404(job_id)
     if job.get("status") in ("done", "error", "cancelled"):
         raise HTTPException(409, "এই কাজটি ইতিমধ্যে শেষ হয়েছে বা বন্ধ আছে।")
@@ -932,7 +978,7 @@ def cancel_job(job_id: str):
 
 @app.post("/api/jobs/youtube")
 async def create_youtube_job(
-        url: str = Form(...), own_video: bool = Form(False),
+        request: Request, url: str = Form(...), own_video: bool = Form(False),
         minutes: float = Form(10), formats: str = Form("both"),
         hflip: bool = Form(False), vflip: bool = Form(False),
         brightness: float = Form(0), contrast: float = Form(1),
@@ -944,7 +990,7 @@ async def create_youtube_job(
         raise HTTPException(400, "আগে “এটা আমার নিজের ভিডিও” ঘরে টিক দিন।")
     if not youtube_video_id(url or ""):
         raise HTTPException(400, "এই লিংকটি সঠিক YouTube ভিডিও লিংক মনে হচ্ছে না।")
-    job = _new_job("youtube", "YouTube ভিডিও", settings)
+    job = _new_job("youtube", "YouTube ভিডিও", settings, request.state.user["id"])
     job["youtube_url"] = url.strip()
     save_job(job["job_id"])
     _download_pool.submit(download_youtube, job["job_id"], url.strip())
@@ -952,12 +998,12 @@ async def create_youtube_job(
 
 
 @app.get("/api/jobs")
-def list_jobs(limit: int = 20):
+def list_jobs(request: Request, limit: int = 20):
     jobs = []
     for p in sorted(JOBSTORE.glob("*.json"),
                     key=lambda x: x.stat().st_mtime, reverse=True):
         job = load_job(p.stem)
-        if job:
+        if job and job.get("user_id") == request.state.user["id"]:
             jobs.append(public_job(job))
         if len(jobs) >= max(1, min(limit, 50)):
             break
@@ -974,12 +1020,12 @@ def _get_job_or_404(job_id: str) -> dict:
 
 
 @app.get("/api/jobs/{job_id}")
-def job_status(job_id: str):
+def job_status(request: Request, job_id: str):
     return public_job(_get_job_or_404(job_id))
 
 
 @app.post("/api/jobs/{job_id}/parts/{part_id}/retry")
-def retry_part(job_id: str, part_id: str):
+def retry_part(request: Request, job_id: str, part_id: str):
     job = _get_job_or_404(job_id)
     reconcile(job)
     part = next((p for p in job.get("parts", []) if p["id"] == part_id), None)
@@ -1001,7 +1047,7 @@ def retry_part(job_id: str, part_id: str):
 
 
 @app.get("/download/{job_id}/{part_id}")
-def download_part(job_id: str, part_id: str):
+def download_part(request: Request, job_id: str, part_id: str):
     job = _get_job_or_404(job_id)
     reconcile(job)
     part = next((p for p in job.get("parts", []) if p["id"] == part_id), None)
@@ -1019,7 +1065,7 @@ def download_part(job_id: str, part_id: str):
 
 
 @app.get("/download-zip/{job_id}")
-def download_zip(job_id: str):
+def download_zip(request: Request, job_id: str):
     job = _get_job_or_404(job_id)
     reconcile(job)
     done = [p for p in job.get("parts", []) if p["status"] == "done"
