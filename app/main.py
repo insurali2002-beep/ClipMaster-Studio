@@ -790,6 +790,21 @@ def admin_page():
     return FileResponse(ROOT / "static" / "admin.html")
 
 
+@app.get("/privacy")
+def privacy_page():
+    return FileResponse(ROOT / "static" / "privacy.html")
+
+
+@app.get("/terms")
+def terms_page():
+    return FileResponse(ROOT / "static" / "terms.html")
+
+
+@app.get("/contact")
+def contact_page():
+    return FileResponse(ROOT / "static" / "contact.html")
+
+
 ADMIN_EMAIL = "insurali2002@gmail.com"
 
 
