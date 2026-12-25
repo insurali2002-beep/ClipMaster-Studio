@@ -86,7 +86,7 @@ _download_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="download"
 @app.middleware("http")
 async def security_headers(request, call_next):
     path = request.url.path
-    public_paths = {"/", "/login", "/register", "/history", "/auth.html", "/api/health", "/api/config"}
+    public_paths = {"/", "/login", "/register", "/history", "/admin", "/auth.html", "/api/health", "/api/config"}
     if not path.startswith("/static/") and path not in public_paths:
         auth = request.headers.get("authorization", "")
         token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
@@ -783,6 +783,48 @@ def auth_page():
 @app.get("/history")
 def history_page():
     return FileResponse(ROOT / "static" / "history.html")
+
+
+@app.get("/admin")
+def admin_page():
+    return FileResponse(ROOT / "static" / "admin.html")
+
+
+ADMIN_EMAIL = "insurali2002@gmail.com"
+
+
+async def _supabase_rpc(name: str, token: str):
+    base = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    key = os.environ.get("SUPABASE_ANON_KEY") or os.environ.get("SUPABASE_PUBLISHABLE_KEY", "")
+    if not base or not key:
+        raise HTTPException(status_code=503, detail="Supabase configuration missing")
+    import httpx
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(
+            base + "/rest/v1/rpc/" + name,
+            headers={"apikey": key, "Authorization": "Bearer " + token,
+                     "Content-Type": "application/json"}, json={})
+    if response.status_code >= 400:
+        log.error("Supabase RPC %s failed: %s", name, response.text[:500])
+        raise HTTPException(status_code=503, detail="Analytics database is not ready. Run the supplied SQL setup.")
+    return response.json()
+
+
+@app.post("/api/track-visit")
+async def track_visit(request: Request):
+    user = getattr(request.state, "user", {})
+    token = request.headers.get("authorization", "")[7:].strip()
+    await _supabase_rpc("clipmaster_track_visit", token)
+    return {"ok": True}
+
+
+@app.get("/api/admin/stats")
+async def admin_stats(request: Request):
+    user = getattr(request.state, "user", {})
+    if (user.get("email") or "").lower() != ADMIN_EMAIL:
+        raise HTTPException(status_code=403, detail="Admin access only")
+    token = request.headers.get("authorization", "")[7:].strip()
+    return await _supabase_rpc("clipmaster_admin_stats", token)
 
 
 @app.get("/api/config")
