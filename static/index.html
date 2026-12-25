@@ -513,6 +513,8 @@ function renderJob(job) {
   });
   if (['done','error','cancelled'].includes(job.status)) {
     clearInterval(pollTimer); loadJobList();
+// Record one authenticated visit per account per day.
+fetch('/api/track-visit', {method:'POST'}).catch(() => {});
   }
 }
 function escapeHtml(s){ const d=document.createElement('div');
