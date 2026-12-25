@@ -790,6 +790,11 @@ def admin_page():
     return FileResponse(ROOT / "static" / "admin.html")
 
 
+@app.get("/about")
+def about_page():
+    return FileResponse(ROOT / "static" / "about.html")
+
+
 @app.get("/privacy")
 def privacy_page():
     return FileResponse(ROOT / "static" / "privacy.html")
