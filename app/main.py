@@ -882,6 +882,7 @@ def info():
                        else "libx264",
             "max_upload_mb": MAX_UPLOAD_MB,
             "max_download_mb": MAX_DOWNLOAD_MB,
+            "max_active_jobs": MAX_ACTIVE_JOBS,
             "retention_days": RETENTION_DAYS,
             "max_parallel_renders": MAX_PARALLEL_RENDERS}
 
@@ -952,6 +953,7 @@ async def create_upload_job(
                                    brightness, contrast, saturation,
                                    filter_name)
     suffix = _check_extension(file.filename or "")
+    _ensure_job_capacity()
     title = sanitize_title(Path(file.filename or "video").stem)
     job = _new_job("upload", title, settings, request.state.user["id"])
     job_id = job["job_id"]
