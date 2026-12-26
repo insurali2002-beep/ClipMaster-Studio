@@ -56,11 +56,15 @@ JOBSTORE = DATA / "jobs"
 for _p in (UPLOADS, OUTPUTS, JOBSTORE):
     _p.mkdir(parents=True, exist_ok=True)
 
-MAX_UPLOAD_MB = int(os.environ.get("CLIPMASTER_MAX_UPLOAD_MB", "4096"))
-MAX_DOWNLOAD_MB = int(os.environ.get("CLIPMASTER_MAX_DOWNLOAD_MB", "4096"))
+# Conservative defaults for Render Free (512 MB RAM / ephemeral disk).
+# Increase only after moving to persistent storage and a larger instance.
+MAX_UPLOAD_MB = int(os.environ.get("CLIPMASTER_MAX_UPLOAD_MB", "512"))
+MAX_DOWNLOAD_MB = int(os.environ.get("CLIPMASTER_MAX_DOWNLOAD_MB", "512"))
+MAX_ACTIVE_JOBS = max(1, int(os.environ.get("CLIPMASTER_MAX_ACTIVE_JOBS", "2")))
 RETENTION_DAYS = float(os.environ.get("CLIPMASTER_RETENTION_DAYS", "7"))
 RENDER_TIMEOUT_SEC = int(os.environ.get("CLIPMASTER_RENDER_TIMEOUT_SEC", str(15 * 60)))
-MAX_PARALLEL_RENDERS = max(1, int(os.environ.get("CLIPMASTER_MAX_PARALLEL_RENDERS", "2")))
+# One FFmpeg process is a safer default for the small Free instance.
+MAX_PARALLEL_RENDERS = max(1, int(os.environ.get("CLIPMASTER_MAX_PARALLEL_RENDERS", "1")))
 USE_NVENC_ENV = os.environ.get("CLIPMASTER_ENCODER", "auto").lower()
 ALLOWED_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
 ALLOWED_FILTERS = {"none", "warm", "cool", "vivid", "mono", "vintage"}
@@ -80,7 +84,7 @@ _active_renders: set = set()          # (job_id, part_id) currently rendering
 _active_processes: dict = {}          # (job_id, part_id) -> FFmpeg Popen
 _render_pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_RENDERS,
                                   thread_name_prefix="render")
-_download_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="download")
+_download_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="download")
 
 
 @app.middleware("http")
@@ -882,6 +886,29 @@ def info():
             "max_parallel_renders": MAX_PARALLEL_RENDERS}
 
 
+def _active_job_count(exclude_job_id: str | None = None) -> int:
+    """Count jobs currently consuming or waiting for processing capacity."""
+    active_statuses = {"queued", "downloading", "preparing", "processing", "paused"}
+    count = 0
+    for path in JOBSTORE.glob("*.json"):
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if job.get("job_id") != exclude_job_id and job.get("status") in active_statuses:
+            count += 1
+    return count
+
+
+def _ensure_job_capacity(exclude_job_id: str | None = None):
+    active = _active_job_count(exclude_job_id)
+    if active >= MAX_ACTIVE_JOBS:
+        raise HTTPException(
+            status_code=429,
+            detail=(f"সার্ভারে এখন {active}টি ভিডিওর কাজ চলছে বা অপেক্ষায় আছে। "
+                    "একটি কাজ শেষ হলে আবার চেষ্টা করুন।"))
+
+
 def _settings_from_form(minutes, formats, hflip, vflip,
                         brightness, contrast, saturation, filter_name):
     s = validate_settings(minutes, brightness, contrast, saturation,
@@ -966,6 +993,7 @@ def start_upload_job(
         raise HTTPException(400, "এই Start control শুধু আপলোড করা ভিডিওর জন্য।")
     if job.get("status") != "ready":
         raise HTTPException(409, "এই কাজটি এখন Start করার অবস্থায় নেই।")
+    _ensure_job_capacity(exclude_job_id=job_id)
     source = Path(job.get("source_path") or "")
     if not source.exists():
         raise HTTPException(410, "আপলোড করা ভিডিওটি আর সার্ভারে নেই। আবার Upload করুন।")
@@ -1050,6 +1078,7 @@ async def create_youtube_job(
                                    filter_name)
     if not own_video:
         raise HTTPException(400, "আগে “এটা আমার নিজের ভিডিও” ঘরে টিক দিন।")
+    _ensure_job_capacity()
     if not youtube_video_id(url or ""):
         raise HTTPException(400, "এই লিংকটি সঠিক YouTube ভিডিও লিংক মনে হচ্ছে না।")
     job = _new_job("youtube", "YouTube ভিডিও", settings, request.state.user["id"])
