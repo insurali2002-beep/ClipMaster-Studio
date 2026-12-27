@@ -664,23 +664,27 @@ def prepare_and_render(job_id: str):
 
 # ---------------------------------------------------------------- YouTube
 def youtube_video_id(url: str):
+    """Accept common YouTube watch, short, live and embed URL variants."""
     try:
-        u = urlparse(url.strip())
+        u = urlparse((url or "").strip())
     except Exception:
         return None
-    host = (u.hostname or "").lower()
-    if host not in YOUTUBE_HOSTS:
+    host = (u.hostname or "").lower().rstrip(".")
+    canonical_host = host[4:] if host.startswith("www.") else host
+    if canonical_host not in {
+            "youtube.com", "m.youtube.com", "music.youtube.com",
+            "youtu.be", "youtube-nocookie.com"}:
         return None
-    if host == "youtu.be":
+    if canonical_host == "youtu.be":
         vid = u.path.strip("/").split("/")[0]
-        return vid or None
-    qs = parse_qs(u.query)
-    if qs.get("v"):
-        return qs["v"][0]
-    m = re.match(r"/(shorts|live|embed)/([\w-]{6,})", u.path)
-    return m.group(2) if m else None
-
-
+    else:
+        qs = parse_qs(u.query)
+        vid = (qs.get("v") or [None])[0]
+        if not vid:
+            match = re.match(r"/(shorts|live|embed)/([A-Za-z0-9_-]{11})(?:/|$)",
+                             u.path)
+            vid = match.group(2) if match else None
+    return vid if vid and re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else None
 def bengali_youtube_error(msg: str) -> str:
     m = (msg or "").lower()
     if "private" in m:

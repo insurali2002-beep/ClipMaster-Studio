@@ -63,6 +63,9 @@
   .bar > div { height:100%; width:0; border-radius:999px;
                background:linear-gradient(90deg,#ec4899,#7c3aed);
                transition:width .5s; }
+  .bar > div.indeterminate { width:35%; animation:cm-progress 1.4s ease-in-out infinite; }
+  @keyframes cm-progress { 0% { transform:translateX(-110%); }
+                            100% { transform:translateX(310%); } }
   .err { background:#fef2f2; border:1px solid #fecaca; color:#991b1b;
          border-radius:14px; padding:13px 16px; margin-top:14px; }
   .parts { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr));
@@ -465,11 +468,17 @@ const fmtTime = s => { s = Math.round(s||0);
   return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
 
 function renderJob(job) {
-  $('jobTitle').textContent = job.title || 'কাজ চলছে…';
-  $('jobStage').textContent = job.stage || '';
+  const waitingForYtInfo = job.status === 'downloading' &&
+    !(job.download_progress > 0);
+  $('jobTitle').textContent = waitingForYtInfo
+    ? 'YouTube থেকে ভিডিও প্রস্তুত করা হচ্ছে…'
+    : (job.title || 'কাজ চলছে…');
+  $('jobStage').textContent = job.stage ||
+    (waitingForYtInfo ? 'YouTube-এর তথ্য যাচাই করা হচ্ছে। একটু সময় লাগতে পারে।' : '');
   const pct = job.status === 'downloading'
     ? (job.download_progress || 0) : (job.progress || 0);
-  $('jobBar').style.width = pct + '%';
+  $('jobBar').classList.toggle('indeterminate', waitingForYtInfo);
+  $('jobBar').style.width = waitingForYtInfo ? '' : (pct + '%');
   showError($('jobError'), job.status === 'error' ? job.error : '');
   const isReady = job.status === 'ready';
   const isRunning = ['processing','preparing','downloading'].includes(job.status);
