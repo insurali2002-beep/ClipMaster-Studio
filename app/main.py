@@ -692,7 +692,7 @@ def bengali_youtube_error(msg: str) -> str:
     if "age" in m or "confirm your age" in m:
         return "এই ভিডিওতে বয়স-সীমা (age restriction) আছে — লগইন ছাড়া ডাউনলোড করা যাচ্ছে না।"
     if "sign in" in m or "bot" in m or "login" in m:
-        return "YouTube বট-চেক দিচ্ছে (sign in চাইছে) — এখন ডাউনলোড করা যাচ্ছে না। কিছুক্ষণ পরে আবার চেষ্টা করুন, অথবা ফাইলটি আপলোড করুন।"
+        return "YouTube এই সার্ভার থেকে স্বয়ংক্রিয় ডাউনলোড ব্লক করেছে (sign in/bot check)। এই লিংক দিয়ে এখন পার্ট তৈরি করা যাচ্ছে না। নিজের/অনুমতিপ্রাপ্ত ভিডিওটি YouTube Studio থেকে ডাউনলোড করে নিচের “ফাইল আপলোড” বাটনে দিন।"
     if "unavailable" in m or "not available" in m or "removed" in m:
         return "ভিডিওটি পাওয়া যাচ্ছে না (মুছে ফেলা হয়েছে বা এই অঞ্চলে পাওয়া যাচ্ছে না)। লিংকটি ঠিক আছে কিনা দেখুন।"
     if "too large" in m or "filesize" in m or "max-filesize" in m:
